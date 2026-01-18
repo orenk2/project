@@ -22,11 +22,18 @@ Work is **parallel**, roles are **flexible**, and all systems are integrated inc
 
 * Client project setup
 * Server project setup
+* 1 man work
+
 * Docker container for Windows server
-* Basic EXE build pipeline
+* 2/3 work
+
 * Player movement (input + physics)
 * Camera follow
+* 4/5 work
+
 * Fixed update / tick loop
+* Basic EXE build pipeline
+* free time work
 
 **End of week result:**
 
