@@ -1,5 +1,5 @@
 server:
-multyplayer
+multiplayer
 data base of all the players
 combat logic
 loot distribution
@@ -10,6 +10,6 @@ gameplay logic
 
 client and server:
 networking (tcp and udp)
-entity interpulation
-securety
+entity interpolation
+security
 login/sign in
