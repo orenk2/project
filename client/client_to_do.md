@@ -1,12 +1,12 @@
 client and server:
 networking (tcp and udp)
-entity interpulation
-securety
+entity interpolation
+security
 login/sign in
 
 client:
 camera map
-wall colision
+wall collision
 update by tic
 item gathering
 projectile
