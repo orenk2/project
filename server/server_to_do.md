@@ -9,7 +9,7 @@ world changes
 gameplay logic
 
 client and server:
-networking (tcp and udp)
-entity interpolation
-security
-login/sign in
+networking (tcp and udp) 
+entity interpolation 
+security 
+login/sign in 
