@@ -25,7 +25,7 @@ This guide explains how our team works together on GitHub efficiently. Follow al
   Example: `oren-login`
 
 **Create a new branch from main:**
-```bash
+
 git checkout main        # Switch to main
 git pull                 # Update local main
 git checkout -b yourname-task   # Create and switch to new branch
