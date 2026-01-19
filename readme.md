@@ -1,10 +1,15 @@
 These are the rules for the code: (you can add more later)
-- Communicate clearly and early  
-- Complete tasks on time or inform the team  
-- Follow project and coding standards  
-- Use Git correctly (pull before push, clear commits)  
-- Discuss major changes before making them
-- Be open to feedback and help the team 
+
+Communicate clearly and early
+Complete tasks on time or inform the team
+Follow project and coding standards
+Use Git correctly (pull before push, clear commits)
+Discuss major changes before making them
+Be open to feedback and help the team
+GitHub Team Workflow (Complete)
+This guide explains how our team works together on GitHub efficiently. Follow all steps to avoid conflicts and keep main stable.
+
+Merge this into Md file copy paste 
 
 # GitHub Team Workflow (Complete)
 
@@ -25,7 +30,7 @@ This guide explains how our team works together on GitHub efficiently. Follow al
   Example: `oren-login`
 
 **Create a new branch from main:**
-
+```bash
 git checkout main        # Switch to main
 git pull                 # Update local main
 git checkout -b yourname-task   # Create and switch to new branch
@@ -57,9 +62,7 @@ Merge the Pull Request on GitHub:
 Step 5: Delete Branch After Merge
 
 Delete local branch:
-
-git branch -d yourname-task
+    git branch -d yourname-task
 
 Delete remote branch:
-
-git push origin --delete yourname-task
+    git push origin --delete yourname-task
