@@ -1,3 +1,4 @@
+#write functions and use proper variables name
 import pygame
 
 def main():
