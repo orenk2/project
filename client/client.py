@@ -2,8 +2,7 @@
 import pygame
 
 def main():
-    pygame.init()
-    pygame.quit()
-
+    print(pygame)
+    print(pygame.__version__)
 if __name__ == '__main__':
     main()
