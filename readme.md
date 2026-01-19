@@ -4,9 +4,7 @@ These are the rules for the code: (you can add more later)
 - Follow project and coding standards  
 - Use Git correctly (pull before push, clear commits)  
 - Discuss major changes before making them
-- Be open to feedback and help teammates
-
-Merge this into Md file copy paste 
+- Be open to feedback and help the team 
 
 # GitHub Team Workflow (Complete)
 
