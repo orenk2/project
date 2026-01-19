@@ -9,8 +9,6 @@ Be open to feedback and help the team
 GitHub Team Workflow (Complete)
 This guide explains how our team works together on GitHub efficiently. Follow all steps to avoid conflicts and keep main stable.
 
-Merge this into Md file copy paste 
-
 # GitHub Team Workflow (Complete)
 
 This guide explains how our team works together on GitHub efficiently. Follow all steps to avoid conflicts and keep `main` stable.
