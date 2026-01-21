@@ -10,7 +10,23 @@ These are the rules for the code: (you can add more later)
 ### Generate TLS certificates for development
 
 Before running the server, generate a self-signed certificate:
+for windows:
+```bash
+openssl req -x509 -newkey rsa:2048 -nodes `
+	-keyout key.pem `
+	-out cert.pem `
+	-days 365
+```
+then write this:
+```bash
+	openssl x509 -in cert.pem -noout -subject
+```
+expected output should be:
+```bash
+	subject= /CN=quic-server
+```
 
+for mac:
 ```bash
 cd server
 openssl req -x509 -newkey rsa:2048 -nodes \        
