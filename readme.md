@@ -7,9 +7,18 @@ These are the rules for the code: (you can add more later)
 - Discuss major changes before making them
 - Be open to feedback and help the team
 
+### Generate TLS certificates for development
+
+Before running the server, generate a self-signed certificate:
+
+```bash
+openssl req -x509 -newkey rsa:2048 -nodes \
+  -keyout key.pem \
+  -out cert.pem \
+  -days 365
+```
 GitHub Team Workflow (Complete)
 This guide explains how our team works together on GitHub efficiently. Follow all steps to avoid conflicts and keep main stable.
-
 # GitHub Team Workflow (Complete)
 
 This guide explains how our team works together on GitHub efficiently. Follow all steps to avoid conflicts and keep `main` stable.
