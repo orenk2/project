@@ -12,11 +12,19 @@ These are the rules for the code: (you can add more later)
 Before running the server, generate a self-signed certificate:
 
 ```bash
-cd server
 openssl req -x509 -newkey rsa:2048 -nodes \
-  -keyout key.pem \
-  -out cert.pem \
-  -days 365
+  -keyout server/key.pem \
+  -out server/cert.pem \
+  -days 365 \
+  -subj "/CN=quic-server"
+```
+then write this:
+```bash
+	openssl x509 -in server/cert.pem -noout -subject
+```
+expected output should be:
+```bash
+	subject= /CN=quic-server
 ```
 GitHub Team Workflow (Complete)
 This guide explains how our team works together on GitHub efficiently. Follow all steps to avoid conflicts and keep main stable.
