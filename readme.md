@@ -12,11 +12,11 @@ These are the rules for the code: (you can add more later)
 Before running the server, generate a self-signed certificate:
 
 ```bash
-openssl req -x509 -newkey rsa:2048 -nodes \
-  -keyout server/key.pem \
-  -out server/cert.pem \
-  -days 365 \
-  -subj "/CN=quic-server"
+cd server
+openssl req -x509 -newkey rsa:2048 -nodes \        
+  -keyout key.pem \
+  -out cert.pem \
+  -days 365
 ```
 then write this:
 ```bash
