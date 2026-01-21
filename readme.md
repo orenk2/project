@@ -12,6 +12,7 @@ These are the rules for the code: (you can add more later)
 Before running the server, generate a self-signed certificate:
 for windows:
 ```bash
+cd server
 openssl req -x509 -newkey rsa:2048 -nodes `
 	-keyout key.pem `
 	-out cert.pem `
