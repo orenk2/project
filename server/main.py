@@ -33,6 +33,8 @@ class Monster:
 enemies_list = []
 players_list = []
 
+connected_clients = set()
+clients_coordinates = {}
 def add_to_player(new_player): #  if a new player is joining it will add him into this server DB
     if len(players_list) < 20:
         # if the player already exist we will need to take the new knowledge from the all servers DB
@@ -43,17 +45,35 @@ def add_to_player(new_player): #  if a new player is joining it will add him int
         print("Too much players in server")
         #  move the new player into a different server
 
-class HelloWorldServer(QuicConnectionProtocol):
+class GameServer(QuicConnectionProtocol):
+    def connection_made(self, transport):
+        super().connection_made(transport)
+        connected_clients.add(self)  # add this client
+        print(f"Client connected. Total: {len(connected_clients)}")
+
+    def connection_lost(self, exc):
+        print(f"Client disconnected.") #need to do it sometime maybe you amit??
+
     def quic_event_received(self, event):
         if isinstance(event, StreamDataReceived):
-            message = event.data.decode()
-            print(f"Received from client: {message}")
-            if message == "bye":
-                self._quic.send_stream_data(event.stream_id, b"goodbye", end_stream=True)
-                self.transmit()
-            else:
-                self._quic.send_stream_data(event.stream_id,b"coordinates has been received",end_stream=True)
-                self.transmit()
+            msg = event.data.decode().split(" ")
+            try:
+                player_id = int(msg[0])
+                x, y = float(msg[1]), float(msg[2])
+                clients_coordinates[player_id] = (x, y)
+                # broadcast updated positions
+                self.broadcast_positions()
+            except Exception as e:
+                print("Error parsing message:", e)
+    def broadcast_positions(self):
+        # create a simple string of all positions
+        # format: "id1 x1 y1;id2 x2 y2;..."
+        data = ";".join(f"{pid} {x} {y}" for pid, (x, y) in clients_coordinates.items())
+        data_bytes = data.encode()
+        for client in connected_clients:
+            stream_id = client._quic.get_next_available_stream_id()
+            client._quic.send_stream_data(stream_id, data_bytes, end_stream=True)
+            client.transmit()
 
 async def main():
     config = QuicConfiguration(is_client=False)
@@ -63,7 +83,7 @@ async def main():
         "0.0.0.0",
         8080,
         configuration=config,
-        create_protocol=HelloWorldServer
+        create_protocol=GameServer
     )
     # keep server running
     await asyncio.get_event_loop().create_future()
