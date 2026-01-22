@@ -52,7 +52,7 @@ class HelloWorldServer(QuicConnectionProtocol):
                 self._quic.send_stream_data(event.stream_id, b"goodbye", end_stream=True)
                 self.transmit()
             else:
-                self._quic.send_stream_data(event.stream_id, b"coordinates has been received", end_stream=False)
+                self._quic.send_stream_data(event.stream_id,b"coordinates has been received",end_stream=True)
                 self.transmit()
 
 async def main():
@@ -69,4 +69,7 @@ async def main():
     await asyncio.get_event_loop().create_future()
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        pass
