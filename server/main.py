@@ -51,9 +51,6 @@ class GameServer(QuicConnectionProtocol):
         connected_clients.add(self)  # add this client
         print(f"Client connected. Total: {len(connected_clients)}")
 
-    def connection_lost(self, exc):
-        print(f"Client disconnected.") #need to do it sometime maybe you amit??
-
     def quic_event_received(self, event):
         if isinstance(event, StreamDataReceived):
             msg = event.data.decode().split(" ")
