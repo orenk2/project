@@ -18,8 +18,9 @@ class GameClient(QuicConnectionProtocol):
             print("Server:", event.data.decode())
 
     def send_coordinates(self, x, y):
+        stream_id = self._quic.get_next_available_stream_id()
         msg = f"{x} {y}".encode()
-        self._quic.send_stream_data(self.stream_id, msg, end_stream=False)
+        self._quic.send_stream_data(stream_id, msg, end_stream=True)
         self.transmit()
 
 async def game_loop(protocol):
@@ -39,4 +40,8 @@ async def main():
     ) as protocol:
         await game_loop(protocol)
 
-asyncio.run(main())
+if __name__ == "__main__":
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        pass
