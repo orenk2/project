@@ -16,10 +16,7 @@ git switch main
 git fetch
 git pull
 cd server
-openssl req -x509 -newkey rsa:2048 -nodes `
-	-keyout key.pem `
-	-out cert.pem `
-	-days 365
+openssl req -x509 -newkey rsa:2048 -nodes -keyout key.pem -out cert.pem -days 365
 skip until common name and then write
      localhost
 ```
