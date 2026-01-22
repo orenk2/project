@@ -43,10 +43,6 @@ def add_to_player(new_player): #  if a new player is joining it will add him int
         print("Too much players in server")
         #  move the new player into a different server
 
-#write functions and use proper variables name
-def main():
-    print("this is the server main")
-
 class HelloWorldServer(QuicConnectionProtocol):
     def quic_event_received(self, event):
         if isinstance(event, StreamDataReceived):
