@@ -39,7 +39,7 @@ async def main():
     config = QuicConfiguration(is_client=True)
     config.verify_mode = False
     async with connect(
-        "127.0.0.1", #write localhost for mac for windows write 127.0.0.1
+        "127.0.0.1",
         8080,
         configuration=config,
         create_protocol=GameClient,
