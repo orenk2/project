@@ -5,3 +5,4 @@
 /httpRequests/
 server/*.pem
 server/*.key
+*.xml

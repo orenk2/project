@@ -76,6 +76,7 @@ class GameServer(QuicConnectionProtocol):
             client.transmit()
 
 async def main():
+    print("Starting server")
     config = QuicConfiguration(is_client=False)
     config.load_cert_chain(certfile="cert.pem", keyfile="key.pem")
 
@@ -91,5 +92,6 @@ async def main():
 if __name__ == "__main__":
     try:
         asyncio.run(main())
-    except KeyboardInterrupt:
+    except Exception as e:
+        print(e)
         pass
