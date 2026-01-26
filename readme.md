@@ -68,7 +68,6 @@ This guide explains how our team works together on GitHub efficiently. Follow al
 **Create a new branch from main:**
 ```bash
 git switch main        # Switch to main
-git fetch
 git pull                 # Update local main
 git checkout -b yourname-task   # Create and switch to new branch
 
