@@ -5,4 +5,5 @@
 /httpRequests/
 server/*.pem
 server/*.key
-*.xml
+.idea/*.xml
+.idea/*.iml
