@@ -31,7 +31,7 @@ class GameView(arcade.View):
         # self.house2.position = 540, 540
         # self.house_list.append(self.house2)
 
-        sheet1 = arcade.load_spritesheet("/Users/jonathanlevy/project/graphics/guysheet1.png")
+        sheet1 = arcade.load_spritesheet("graphics/guysheet1.png")
         texture_list = sheet1.get_texture_grid(size=(128, 128), columns=4, count=16)
 
         dFrame1 = arcade.TextureKeyframe(texture_list[0])
@@ -67,7 +67,7 @@ class GameView(arcade.View):
         self.guy_sprite.position = self.guy_x, self.guy_y
         self.player_list.append(self.guy_sprite)
 
-        self.overworld_map = arcade.load_tilemap("/Users/jonathanlevy/project/graphics/map/world.tmx", scaling=1)
+        self.overworld_map = arcade.load_tilemap("graphics/map/world.tmx", scaling=1)
         objects = self.overworld_map.sprite_lists["Objects"]
 
         self.collision_ig = arcade.PhysicsEngineSimple(self.guy_sprite,walls=objects)
