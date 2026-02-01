@@ -1,8 +1,6 @@
 import arcade
 
-
-window = arcade.Window(title="hi shmulik", fullscreen = False)
-
+window = arcade.Window(title="hapoel zona", fullscreen = False)
 
 class GameView(arcade.View):
     def __init__(self) -> None:
@@ -113,6 +111,21 @@ class GameView(arcade.View):
             self.directions["down"] = True
             self.guy_sprite.animation = self.dAnimation
 
+        if symbol == arcade.key.A:
+            self.directions["left"] = True
+            self.guy_sprite.animation = self.lAnimation
+
+        if symbol == arcade.key.D:
+            self.directions["right"] = True
+            self.guy_sprite.animation = self.rAnimation
+
+        if symbol == arcade.key.W:
+            self.directions["up"] = True
+            self.guy_sprite.animation = self.uAnimation
+
+        if symbol == arcade.key.S:
+            self.directions["down"] = True
+            self.guy_sprite.animation = self.dAnimation
 
     def on_key_release(self, symbol: int, modifiers: int) -> None:
         if symbol == arcade.key.LEFT:
@@ -127,6 +140,17 @@ class GameView(arcade.View):
         if symbol == arcade.key.DOWN:
             self.directions["down"] = False
 
+        if symbol == arcade.key.A:
+            self.directions["left"] = False
+
+        if symbol == arcade.key.D:
+            self.directions["right"] = False
+
+        if symbol == arcade.key.W:
+            self.directions["up"] = False
+
+        if symbol == arcade.key.S:
+            self.directions["down"] = False
 
     def on_update(self, delta_time: float) -> None:
         self.collision_ig.update()
@@ -160,13 +184,6 @@ class GameView(arcade.View):
         #     if self.collides_withplayer:
         #         self.collides_withplayer = None
         #     self.colliding = False
-
-
-
-
-
-
-
 
 
 game = GameView()
