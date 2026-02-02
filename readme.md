@@ -7,9 +7,46 @@ These are the rules for the code: (you can add more later)
 - Discuss major changes before making them
 - Be open to feedback and help the team
 
+### Generate TLS certificates for development
+
+Before running the server, generate a self-signed certificate:
+for windows:
+```bash
+git switch main
+git pull
+cd server
+openssl req -x509 -newkey rsa:2048 -nodes -keyout key.pem -out cert.pem -days 365
+skip until common name and then write
+     localhost
+```
+then write this:
+```bash
+	openssl x509 -in cert.pem -noout -subject
+```
+expected output should be:
+```bash
+	subject= /CN=localhost
+```
+
+for mac:
+```bash
+    git switch main
+    git pull
+    cd server
+    openssl req -x509 -newkey rsa:2048 -nodes -keyout key.pem -out cert.pem -days 365
+    skip until common name and then write
+    localhost    
+```
+then write this:
+```bash
+	openssl x509 -in server/cert.pem -noout -subject
+```
+expected output should be:
+```bash
+	subject= /CN=localhost
+```
 GitHub Team Workflow (Complete)
 This guide explains how our team works together on GitHub efficiently. Follow all steps to avoid conflicts and keep main stable.
-
 # GitHub Team Workflow (Complete)
 
 This guide explains how our team works together on GitHub efficiently. Follow all steps to avoid conflicts and keep `main` stable.
@@ -30,7 +67,7 @@ This guide explains how our team works together on GitHub efficiently. Follow al
 
 **Create a new branch from main:**
 ```bash
-git checkout main        # Switch to main
+git switch main        # Switch to main
 git pull                 # Update local main
 git checkout -b yourname-task   # Create and switch to new branch
 
@@ -65,3 +102,4 @@ Delete local branch:
 
 Delete remote branch:
     git push origin --delete yourname-task
+```
