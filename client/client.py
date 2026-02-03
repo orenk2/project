@@ -16,7 +16,7 @@ class GameView(arcade.View):
 
         self.guy_x = 1700
         self.guy_y = 2100
-        self.guy_speed = 275
+        self.guy_speed = 5
         self.directions = {"left": False, "right": False, "up": False, "down": False}
 
         self.hit_box_base_color = (0, 0, 0, 255)
@@ -97,87 +97,50 @@ class GameView(arcade.View):
         #     self.player_list.draw_hit_boxes(self.hit_box_base_color, 3)
         #     self.house_list.draw_hit_boxes(self.hit_box_base_color, 3)
 
-
-
     def on_key_press(self, symbol: int, modifiers: int) -> None:
-        if symbol == arcade.key.LEFT:
-            self.directions["left"] = True
+        # LEFT / A
+        if symbol == arcade.key.LEFT or symbol == arcade.key.A:
+            self.guy_sprite.change_x = -self.guy_speed
             self.guy_sprite.animation = self.lAnimation
 
-        if symbol == arcade.key.RIGHT:
-            self.directions["right"] = True
+        # RIGHT / D
+        elif symbol == arcade.key.RIGHT or symbol == arcade.key.D:
+            self.guy_sprite.change_x = self.guy_speed
             self.guy_sprite.animation = self.rAnimation
 
-        if symbol == arcade.key.UP:
-            self.directions["up"] = True
+        # UP / W
+        elif symbol == arcade.key.UP or symbol == arcade.key.W:
+            self.guy_sprite.change_y = self.guy_speed
             self.guy_sprite.animation = self.uAnimation
 
-        if symbol == arcade.key.DOWN:
-            self.directions["down"] = True
-            self.guy_sprite.animation = self.dAnimation
-
-        if symbol == arcade.key.A:
-            self.directions["left"] = True
-            self.guy_sprite.animation = self.lAnimation
-
-        if symbol == arcade.key.D:
-            self.directions["right"] = True
-            self.guy_sprite.animation = self.rAnimation
-
-        if symbol == arcade.key.W:
-            self.directions["up"] = True
-            self.guy_sprite.animation = self.uAnimation
-
-        if symbol == arcade.key.S:
-            self.directions["down"] = True
+        # DOWN / S
+        elif symbol == arcade.key.DOWN or symbol == arcade.key.S:
+            self.guy_sprite.change_y = -self.guy_speed
             self.guy_sprite.animation = self.dAnimation
 
     def on_key_release(self, symbol: int, modifiers: int) -> None:
-        if symbol == arcade.key.LEFT:
-            self.directions["left"] = False
+        if symbol in [arcade.key.LEFT, arcade.key.A, arcade.key.RIGHT, arcade.key.D]:
+            self.guy_sprite.change_x = 0
 
-        if symbol == arcade.key.RIGHT:
-            self.directions["right"] = False
+        if symbol in [arcade.key.UP, arcade.key.W, arcade.key.DOWN, arcade.key.S]:
+            self.guy_sprite.change_y = 0
 
-        if symbol == arcade.key.UP:
-            self.directions["up"] = False
-
-        if symbol == arcade.key.DOWN:
-            self.directions["down"] = False
-
-        if symbol == arcade.key.A:
-            self.directions["left"] = False
-
-        if symbol == arcade.key.D:
-            self.directions["right"] = False
-
-        if symbol == arcade.key.W:
-            self.directions["up"] = False
-
-        if symbol == arcade.key.S:
-            self.directions["down"] = False
+        if self.guy_sprite.change_x == 0 and self.guy_sprite.change_y == 0:
+            self.guy_sprite.texture = self.guy_sprite.animation.keyframes[0].texture
 
     def on_update(self, delta_time: float) -> None:
+        # Move player & check collisions
         self.collision_ig.update()
 
-        if self.directions['left']:
-            self.guy_x -= self.guy_speed * delta_time
+        # Only update animation and print coords if the player is actually moving
+        if self.guy_sprite.change_x != 0 or self.guy_sprite.change_y != 0:
             self.player_list.update_animation(delta_time)
 
-        if self.directions['right']:
-            self.guy_x += self.guy_speed * delta_time
-            self.player_list.update_animation(delta_time)
+            # Print current coords
+            print(f"X: {self.guy_sprite.center_x:.0f}, Y: {self.guy_sprite.center_y:.0f}")
 
-        if self.directions['up']:
-            self.guy_y += self.guy_speed * delta_time
-            self.player_list.update_animation(delta_time)
-
-        if self.directions['down']:
-            self.guy_y -= self.guy_speed * delta_time
-            self.player_list.update_animation(delta_time)
-
-        self.guy_sprite.position = self.guy_x, self.guy_y
-        self.camera.position = self.guy_x, self.guy_y
+        # Update camera to follow the sprite
+        self.camera.position = self.guy_sprite.position
         #
         # collide_rightnow = arcade.check_for_collision_with_list(self.guy_sprite, self.house_list)
         #
