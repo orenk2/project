@@ -58,6 +58,7 @@ class GameServer(QuicConnectionProtocol):
         if isinstance(event, StreamDataReceived):
             msg = event.data.decode().split(" ")
             try:
+                print(msg)
                 player_id = int(msg[0])
                 x, y = float(msg[1]), float(msg[2])
                 clients_coordinates[player_id] = (x, y)
