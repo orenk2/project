@@ -183,11 +183,11 @@ async def main():
         window = arcade.Window(title="hapoel zona", fullscreen=False)
         game_view = GameView()
         window.show_view(game_view)
-        last_time = time.time()
-        net_timer = 0
+        last_time = time.perf_counter()
+        net_timer = 0.0
 
         while True:
-            current_time = time.time()
+            current_time = time.perf_counter()
             dt = current_time - last_time
             last_time = current_time
 
@@ -198,11 +198,11 @@ async def main():
             window.flip()
 
             net_timer += dt
-            if net_timer > 0.05:
+            if net_timer >= 0.05:
                 protocol.send_coordinates(game_view.guy_sprite.center_x, game_view.guy_sprite.center_y)
-                net_timer = 0
+                net_timer = 0.0
 
-            await asyncio.sleep(0.005)
+            await asyncio.sleep(0)
 
 
 if __name__ == "__main__":

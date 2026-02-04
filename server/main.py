@@ -64,8 +64,8 @@ class GameServer(QuicConnectionProtocol):
                 clients_coordinates[player_id] = (x, y)
                 # broadcast updated positions
                 self.broadcast_positions()
-            except Exception as e:
-                print("Error parsing message:", e)
+            except Exception as error:
+                print("Error parsing message:", error)
     def broadcast_positions(self):
         # create a simple string of all positions
         # format: "id1 x1 y1;id2 x2 y2;..."
