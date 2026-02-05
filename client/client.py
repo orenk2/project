@@ -179,7 +179,7 @@ async def main():
     config = QuicConfiguration(is_client=True)
     config.verify_mode = False
 
-    async with connect("127.0.0.1", 8080, configuration=config, create_protocol=GameClient) as protocol:
+    async with connect("127.0.0.1", 9999, configuration=config, create_protocol=GameClient) as protocol:
         window = arcade.Window(title="hapoel zona", fullscreen=False)
         game_view = GameView()
         window.show_view(game_view)
