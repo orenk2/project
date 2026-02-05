@@ -18,7 +18,7 @@ class GameClient(QuicConnectionProtocol):
                 for p in players:
                     pid, x, y = p.split()
                     self.players_positions[int(pid)] = (float(x), float(y))
-                    print(players)
+                    #print(players)
             except Exception as e:
                 print("Error parsing server broadcast:", e)
 
@@ -200,6 +200,8 @@ async def main():
             net_timer += dt
             if net_timer >= 0.05:
                 protocol.send_coordinates(game_view.guy_sprite.center_x, game_view.guy_sprite.center_y)
+                fps = 1.0 / dt if dt > 0 else 0.0
+                print(fps)
                 net_timer = 0.0
 
             await asyncio.sleep(0)
