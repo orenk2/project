@@ -83,7 +83,7 @@ async def main():
 
     await serve(
         "0.0.0.0",
-        8080,
+        9999,
         configuration=config,
         create_protocol=GameServer
     )
