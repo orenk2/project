@@ -55,13 +55,14 @@ class GameServer(QuicConnectionProtocol):
         if isinstance(event, StreamDataReceived):
             msg = event.data.decode().split(" ")
             try:
+                print(msg)
                 player_id = int(msg[0])
                 x, y = float(msg[1]), float(msg[2])
                 clients_coordinates[player_id] = (x, y)
                 # broadcast updated positions
                 self.broadcast_positions()
-            except Exception as e:
-                print("Error parsing message:", e)
+            except Exception as error:
+                print("Error parsing message:", error)
     def broadcast_positions(self):
         # create a simple string of all positions
         # format: "id1 x1 y1;id2 x2 y2;..."
@@ -73,12 +74,13 @@ class GameServer(QuicConnectionProtocol):
             client.transmit()
 
 async def main():
+    print("Starting server")
     config = QuicConfiguration(is_client=False)
     config.load_cert_chain(certfile="cert.pem", keyfile="key.pem")
 
     await serve(
         "0.0.0.0",
-        8080,
+        9999,
         configuration=config,
         create_protocol=GameServer
     )
@@ -88,5 +90,6 @@ async def main():
 if __name__ == "__main__":
     try:
         asyncio.run(main())
-    except KeyboardInterrupt:
+    except Exception as e:
+        print(e)
         pass
