@@ -65,6 +65,5 @@ if __name__ == "__main__":
     create_db()
     try:
         asyncio.run(main())
-    except Exception as e:
-        print(e)
+    except (KeyboardInterrupt, asyncio.CancelledError):
         pass
