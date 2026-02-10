@@ -8,17 +8,18 @@ import time
 class GameClient(QuicConnectionProtocol):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.players_positions = {}
+        #self.players_positions = {}
+        self.players = []
 
     def quic_event_received(self, event):
         if isinstance(event, StreamDataReceived):
             try:
                 # example server message: "1 10 20;2 15 30"
-                players = event.data.decode().split(";")
-                for p in players:
-                    pid, x, y = p.split()
-                    self.players_positions[int(pid)] = (float(x), float(y))
-                    #print(players)
+                self.players = event.data.decode().split(";")
+#                for p in players:
+#                    pid, x, y = p.split()
+#                    self.players_positions[int(pid)] = (float(x), float(y))
+                #print(self.players)
             except Exception as e:
                 print("Error parsing server broadcast:", e)
 
@@ -27,6 +28,9 @@ class GameClient(QuicConnectionProtocol):
         msg = f"7 {x} {y}".encode()  # 2 is this client’s ID
         self._quic.send_stream_data(stream_id, msg, end_stream=True)
         self.transmit()
+
+    def get_players(self):
+        return self.players
 
 class GameView(arcade.View):
     def __init__(self) -> None:
@@ -196,7 +200,7 @@ async def main():
             window.clear()
             game_view.on_draw()
             window.flip()
-
+            print(protocol.get_players())
             net_timer += dt
             if net_timer >= 0.05:
                 protocol.send_coordinates(game_view.guy_sprite.center_x, game_view.guy_sprite.center_y)
