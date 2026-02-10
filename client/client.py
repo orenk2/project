@@ -4,37 +4,37 @@ from aioquic.asyncio import connect, QuicConnectionProtocol
 from aioquic.quic.configuration import QuicConfiguration
 from aioquic.quic.events import StreamDataReceived
 import time
+player_id = 7
 
 class GameClient(QuicConnectionProtocol):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        #self.players_positions = {}
-        self.players = []
+        self.players_positions = {}
 
     def quic_event_received(self, event):
         if isinstance(event, StreamDataReceived):
             try:
                 # example server message: "1 10 20;2 15 30"
-                self.players = event.data.decode().split(";")
-#                for p in players:
-#                    pid, x, y = p.split()
-#                    self.players_positions[int(pid)] = (float(x), float(y))
-                #print(self.players)
+                players = event.data.decode().split(";")
+                for p in players:
+                    pid, x, y = p.split()
+                    self.players_positions[int(pid)] = (float(x), float(y))
             except Exception as e:
                 print("Error parsing server broadcast:", e)
 
     def send_coordinates(self, x, y):
         stream_id = self._quic.get_next_available_stream_id()
-        msg = f"7 {x} {y}".encode()  # 2 is this client’s ID
+        msg = f"{player_id} {x} {y}".encode()  # 2 is this client’s ID
         self._quic.send_stream_data(stream_id, msg, end_stream=True)
         self.transmit()
 
     def get_players(self):
-        return self.players
+        return self.players_positions
 
 class GameView(arcade.View):
     def __init__(self) -> None:
         super().__init__()
+        self.other_players_positions = {}
 
         self.player_list = arcade.SpriteList()
         # self.house_list = arcade.SpriteList()
@@ -97,6 +97,7 @@ class GameView(arcade.View):
         self.clear((255, 255, 255))
         self.overworld_map.sprite_lists["Ground"].draw()
         self.overworld_map.sprite_lists["Objects"].draw()
+        print(self.other_players_positions)
         self.player_list.draw()
 
     def on_key_press(self, symbol: int, modifiers: int) -> None:
@@ -198,9 +199,9 @@ async def main():
             window.dispatch_events()
             game_view.on_update(dt)
             window.clear()
+            game_view.other_players_positions = protocol.get_players()
             game_view.on_draw()
             window.flip()
-            print(protocol.get_players())
             net_timer += dt
             if net_timer >= 0.05:
                 protocol.send_coordinates(game_view.guy_sprite.center_x, game_view.guy_sprite.center_y)
@@ -209,7 +210,6 @@ async def main():
                 net_timer = 0.0
 
             await asyncio.sleep(0)
-
 
 if __name__ == "__main__":
     try:
