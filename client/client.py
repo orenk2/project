@@ -4,7 +4,125 @@ from aioquic.asyncio import connect, QuicConnectionProtocol
 from aioquic.quic.configuration import QuicConfiguration
 from aioquic.quic.events import StreamDataReceived
 import time
+import tkinter as tk
+from tkinter import font
+
+TITLE_FONT = ("Arial",24,"bold")
 player_id = "7"
+existing_users = {'ADAM1' : '2009', 'ADAM2' : '22/3'}#dict for now, instead of data base
+
+
+
+
+def clear_window(window):
+    for widget in window.winfo_children():
+        widget.destroy()
+
+def to_game_pressed():
+    root.destroy()
+
+
+def log_in_submit(prot):
+    #getting input from boxes
+    usernanme = username_box.get()
+    password = password_box.get()
+    prot.send_login(usernanme, password)
+    got_in = None
+    ## all under should be a server check on the db
+    for user in existing_users:
+
+        if usernanme == user and password == existing_users[user]:#means user exists and password is right
+            got_in = True
+    ## until here
+    if got_in:
+        clear_window(root)
+        #padding
+        root.grid_columnconfigure(0, weight=1)
+        root.grid_columnconfigure(1, weight=1)
+        root.grid_columnconfigure(2, weight=1)
+        tk.Label(root).grid(row=1,column=1,pady=15)
+
+        tk.Label(root, text="LOGGED IN SUCCESSFULLY", font=TITLE_FONT, fg="green").grid(row=0, column=1, pady=10)
+
+        to_game = tk.Button(root, text="to game", command=to_game_pressed, padx=20, pady=20)
+        to_game.grid(row=2, column=1)
+
+    else:
+        tk.Label(root, text="username or password incorrect", fg="red").grid(row=5, column=2, columnspan=2)
+
+
+def sign_up_submit(prot):
+    result = tk.Label(root)
+    result.grid(row=7,column=2,columnspan=5)
+    username =username_box.get()
+    password = password_box.get()
+    confirm_password = confirm_password_box.get()
+    prot.send_signup(username,password,confirm_password)
+    confirmed = True
+    ## should be a server check for existing usernames
+    for user in existing_users:
+        if username == user:
+            confirmed = False
+            break
+    if password != confirm_password or password == '' or username == '':
+        confirmed = False
+    if confirmed:
+        clear_window(root)
+        root.grid_columnconfigure(0, weight=1)
+        root.grid_columnconfigure(1, weight=1)
+        root.grid_columnconfigure(2, weight=1)
+        tk.Label(root).grid(row=1, column=1, pady=15)
+
+        tk.Label(root, text="SIGNED UP SUCCESSFULLY", font=TITLE_FONT, fg="green").grid(row=0, column=1, pady=10)
+
+        to_login = tk.Button(root, text="to log in", command=lambda :log_in_screen(prot), padx=20, pady=20)
+        to_login.grid(row=2, column=1)
+    else:
+        result.destroy()
+        result = tk.Label(root, text="username unavailable or password and confirmation do not match", fg="red")
+        result.grid(row=7, column=2, columnspan=2)
+
+
+
+def sign_up_screen(prot):
+    global username_box, password_box,confirm_password_box
+    clear_window(root)
+    tk.Label(root, ).grid(row=0, column=0, padx=30, pady=20)  # padding
+    # creating labels  input boxes and submit button
+    tk.Label(root, text="SIGN UP", font=TITLE_FONT).grid(row=0, column=2, padx=50, pady=20)
+    tk.Label(root, text="pick a Username:").grid(row=2, column=1, padx=10, pady=10)
+    tk.Label(root, text="pick a password:").grid(row=4, column=1, padx=10, pady=10)
+    tk.Label(root, text="confirm password:").grid(row=6,column=1,padx=10,pady=10)
+    username_box = tk.Entry(root)
+    username_box.grid(row=2, column=2)
+    password_box = tk.Entry(root)
+    password_box.grid(row=4, column=2)
+    confirm_password_box = tk.Entry(root)
+    confirm_password_box.grid(row=6,column=2)
+    submit_button = tk.Button(root, text="submit", command=lambda :sign_up_submit(prot))
+    submit_button.grid(row=8, column=2, padx=15, pady=15)
+    log_in_button = tk.Button(root,text="to log in", command=lambda :log_in_screen(prot))
+    log_in_button.grid(row=9,column=2,padx=30,pady=15)
+
+
+
+def log_in_screen(prot):
+    clear_window(root)
+    tk.Label(root, ).grid(row=0, column=0, padx=30, pady=20)  # padding
+    # creating labels  input boxes and submit button
+    global username_box, password_box
+    tk.Label(root, text="LOG IN", font=TITLE_FONT).grid(row=0, column=2, padx=50, pady=20)
+    tk.Label(root, text="Username:").grid(row=2, column=1, padx=10, pady=10)
+    tk.Label(root, text="password:").grid(row=4, column=1, padx=10, pady=10)
+    tk.Label(root, text="no account yet?").grid(row=7, column=1, padx=15, pady=15)
+    sign_up_button = tk.Button(root, text="SIGN UP", command=lambda :sign_up_screen(prot))
+    sign_up_button.grid(row=7, column=2, columnspan=2, padx=30, pady=15)
+    username_box = tk.Entry(root)
+    username_box.grid(row=2, column=2)
+    password_box = tk.Entry(root)
+    password_box.grid(row=4, column=2)
+    submit_button = tk.Button(root, text="submit", command=lambda :log_in_submit(prot))
+    submit_button.grid(row=6, column=2, padx=15, pady=15)
 
 class GameClient(QuicConnectionProtocol):
     def __init__(self, *args, **kwargs):
@@ -28,6 +146,19 @@ class GameClient(QuicConnectionProtocol):
         msg = f"{player_id} {x} {y}".encode()  # 2 is this client’s ID
         self._quic.send_stream_data(stream_id, msg, end_stream=True)
         self.transmit()
+
+    def send_login(self,username,password):
+        stream_id = self._quic.get_next_available_stream_id()
+        msg = f"login {username} {password}".encode()  # 2 is this client’s ID
+        self._quic.send_stream_data(stream_id, msg, end_stream=True)
+        self.transmit()
+
+    def send_signup(self,username,password,confirm_password):
+        stream_id = self._quic.get_next_available_stream_id()
+        msg = f"signup {username} {password} {confirm_password}".encode()  # 2 is this client’s ID
+        self._quic.send_stream_data(stream_id, msg, end_stream=True)
+        self.transmit()
+
 
     def get_players(self):
         return self.players
@@ -227,6 +358,14 @@ async def main():
     config.verify_mode = False
 
     async with connect("127.0.0.1", 9999, configuration=config, create_protocol=GameClient) as protocol:
+        global root
+        root = tk.Tk()
+        root.geometry("800x600")
+        root.resizable(False, False)
+        log_in_screen(protocol)
+
+        root.mainloop()
+
         window = arcade.Window(title="hapoel zona", fullscreen=False)
         game_view = GameView()
         window.show_view(game_view)

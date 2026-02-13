@@ -9,9 +9,13 @@ from db.db import create_db
 from db.db import Add_player
 from db.db import change_player_place # (player_id,x,y)
 from db.db import get_player_position # (player_id)
+import tkinter as tk
+from tkinter import font
 
 connected_clients = set()
 clients_coordinates = {}
+existing_users = {'ADAM1' : '2009', 'ADAM2' : '22/3'}#dict for now, instead of data base
+
 
 class GameServer(QuicConnectionProtocol):
     def connection_made(self, transport):
@@ -27,16 +31,21 @@ class GameServer(QuicConnectionProtocol):
             msg = event.data.decode().split(" ")
             # try:
             print(msg)
-            player_id = int(msg[0])
-            x, y = float(msg[1]), float(msg[2])
-            change_player_place(player_id,x,y)
-            cords = get_player_position(player_id)
-            print(cords)
-            clients_coordinates[player_id] = (x, y)
-            # broadcast updated positions
-            self.broadcast_positions() # IDK what that shit is, but it crushes the whole code
-            # except Exception as error:
-                # print("Error parsing message:", error)
+            if msg[0]== "login":
+                pass
+            elif  msg[0]== "signup":
+                pass
+            else:
+                player_id = int(msg[0])
+                x, y = float(msg[1]), float(msg[2])
+                change_player_place(player_id,x,y)
+                cords = get_player_position(player_id)
+                print(cords)
+                clients_coordinates[player_id] = (x, y)
+                # broadcast updated positions
+                self.broadcast_positions() # IDK what that shit is, but it crushes the whole code
+                # except Exception as error:
+                    # print("Error parsing message:", error)
     def broadcast_positions(self):
         # create a simple string of all positions
         # format: "id1 x1 y1;id2 x2 y2;..."
