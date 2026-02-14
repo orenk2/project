@@ -10,7 +10,6 @@ from db.db import Add_player
 from db.db import change_player_place # (player_id,x,y)
 from db.db import get_player_position # (player_id)
 import tkinter as tk
-from tkinter import font
 
 connected_clients = set()
 clients_coordinates = {}
@@ -32,9 +31,34 @@ class GameServer(QuicConnectionProtocol):
             # try:
             print(msg)
             if msg[0]== "login":
-                pass
+                username = msg[1]
+                password = msg[2]
+
+                got_in = None
+                for user in existing_users:
+
+                    if username == user and password == existing_users[
+                        user]:  # means user exists and password is right
+                        got_in = True
+                msg = f"login {got_in}".encode()
+                self._quic.send_stream_data(event.stream_id,msg,end_stream=False)
+                self.transmit()
             elif  msg[0]== "signup":
-                pass
+                username = msg[1]
+                password = msg[2]
+                confirm_password = msg[3]
+                confirmed = True
+
+                for user in existing_users:#existing_users is a dict for now and not a db check
+                    if username == user:
+                        confirmed = False
+                        break
+                if password != confirm_password or password == '' or username == '':
+                    confirmed = False
+
+                msg = f"signup {confirmed}".encode()
+                self._quic.send_stream_data(event.stream_id, msg, end_stream=False)
+                self.transmit()
             else:
                 player_id = int(msg[0])
                 x, y = float(msg[1]), float(msg[2])
@@ -55,6 +79,7 @@ class GameServer(QuicConnectionProtocol):
             stream_id = client._quic.get_next_available_stream_id()
             client._quic.send_stream_data(stream_id, data_bytes, end_stream=True)
             client.transmit()
+
 
 async def main():
     print("Starting server")
