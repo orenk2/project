@@ -9,12 +9,9 @@ from db.db import create_db
 from db.db import Add_player
 from db.db import change_player_place # (player_id,x,y)
 from db.db import get_player_position # (player_id)
-import tkinter as tk
 
 connected_clients = set()
 clients_coordinates = {}
-existing_users = {'ADAM1' : '2009', 'ADAM2' : '22/3'}#dict for now, instead of data base
-
 
 class GameServer(QuicConnectionProtocol):
     def connection_made(self, transport):
@@ -30,46 +27,16 @@ class GameServer(QuicConnectionProtocol):
             msg = event.data.decode().split(" ")
             # try:
             print(msg)
-            if msg[0]== "login":
-                username = msg[1]
-                password = msg[2]
-
-                got_in = None
-                for user in existing_users:
-
-                    if username == user and password == existing_users[
-                        user]:  # means user exists and password is right
-                        got_in = True
-                msg = f"login {got_in}".encode()
-                self._quic.send_stream_data(event.stream_id,msg,end_stream=False)
-                self.transmit()
-            elif  msg[0]== "signup":
-                username = msg[1]
-                password = msg[2]
-                confirm_password = msg[3]
-                confirmed = True
-
-                for user in existing_users:#existing_users is a dict for now and not a db check
-                    if username == user:
-                        confirmed = False
-                        break
-                if password != confirm_password or password == '' or username == '':
-                    confirmed = False
-
-                msg = f"signup {confirmed}".encode()
-                self._quic.send_stream_data(event.stream_id, msg, end_stream=False)
-                self.transmit()
-            else:
-                player_id = int(msg[0])
-                x, y = float(msg[1]), float(msg[2])
-                change_player_place(player_id,x,y)
-                cords = get_player_position(player_id)
-                print(cords)
-                clients_coordinates[player_id] = (x, y)
-                # broadcast updated positions
-                self.broadcast_positions() # IDK what that shit is, but it crushes the whole code
-                # except Exception as error:
-                    # print("Error parsing message:", error)
+            player_id = int(msg[0])
+            x, y = float(msg[1]), float(msg[2])
+            change_player_place(player_id,x,y)
+            cords = get_player_position(player_id)
+            print(cords)
+            clients_coordinates[player_id] = (x, y)
+            # broadcast updated positions
+            self.broadcast_positions() # IDK what that shit is, but it crushes the whole code
+            # except Exception as error:
+                # print("Error parsing message:", error)
     def broadcast_positions(self):
         # create a simple string of all positions
         # format: "id1 x1 y1;id2 x2 y2;..."
@@ -79,7 +46,6 @@ class GameServer(QuicConnectionProtocol):
             stream_id = client._quic.get_next_available_stream_id()
             client._quic.send_stream_data(stream_id, data_bytes, end_stream=True)
             client.transmit()
-
 
 async def main():
     print("Starting server")
