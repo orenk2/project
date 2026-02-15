@@ -13,7 +13,7 @@ import tkinter as tk
 
 connected_clients = set()
 clients_coordinates = {}
-existing_users = {'ADAM1' : '2009', 'ADAM2' : '22/3'}#dict for now, instead of data base
+existing_users = {'ADAM1' : '2009', 'ADAM2' : '22/3', '':''}#dict for now, instead of data base
 
 
 class GameServer(QuicConnectionProtocol):

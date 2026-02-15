@@ -8,7 +8,6 @@ import tkinter as tk
 
 TITLE_FONT = ("Arial",24,"bold")
 player_id = "7"
-existing_users = {'ADAM1' : '2009', 'ADAM2' : '22/3'}#dict for now, instead of database
 
 
 
@@ -27,29 +26,6 @@ def log_in_submit(self):
     username = username_box.get()
     password = password_box.get()
     self.send_login(username, password)
-    # got_in = None
-    # ## all under should be a server check on the db
-    # for user in existing_users:
-    #
-    #     if username == user and password == existing_users[user]:#means user exists and password is right
-    #         got_in = True
-    # ## until here
-    # if got_in:
-    #     clear_window(root)
-    #     #padding
-    #     root.grid_columnconfigure(0, weight=1)
-    #     root.grid_columnconfigure(1, weight=1)
-    #     root.grid_columnconfigure(2, weight=1)
-    #     tk.Label(root).grid(row=1,column=1,pady=15)
-    #
-    #     tk.Label(root, text="LOGGED IN SUCCESSFULLY", font=TITLE_FONT, fg="green").grid(row=0, column=1, pady=10)
-    #
-    #     to_game = tk.Button(root, text="to game", command=to_game_pressed, padx=20, pady=20)
-    #     to_game.grid(row=2, column=1)
-    #
-    # else:
-    #     tk.Label(root, text="username or password incorrect", fg="red").grid(row=5, column=2, columnspan=2)
-
 
 def sign_up_submit(self):
     result = tk.Label(root)
@@ -58,31 +34,6 @@ def sign_up_submit(self):
     password = password_box.get()
     confirm_password = confirm_password_box.get()
     self.send_signup(username,password,confirm_password)
-    # confirmed = True
-    # # should be a server check for existing usernames
-    # for user in existing_users:
-    #     if username == user:
-    #         confirmed = False
-    #         break
-    # if password != confirm_password or password == '' or username == '':
-    #     confirmed = False
-    # if confirmed:
-    #     clear_window(root)
-    #     root.grid_columnconfigure(0, weight=1)
-    #     root.grid_columnconfigure(1, weight=1)
-    #     root.grid_columnconfigure(2, weight=1)
-    #     tk.Label(root).grid(row=1, column=1, pady=15)
-    #
-    #     tk.Label(root, text="SIGNED UP SUCCESSFULLY", font=TITLE_FONT, fg="green").grid(row=0, column=1, pady=10)
-    #
-    #     to_login = tk.Button(root, text="to log in", command=lambda :log_in_screen(self), padx=20, pady=20)
-    #     to_login.grid(row=2, column=1)
-    # else:
-    #     result.destroy()
-    #     result = tk.Label(root, text="username unavailable or password and confirmation do not match", fg="red")
-    #     result.grid(row=7, column=2, columnspan=2)
-
-
 
 def sign_up_screen(self):
     global username_box, password_box,confirm_password_box
@@ -399,17 +350,12 @@ class GameView(arcade.View):
         self.camera.position = self.guy_x, self.guy_y
 
 
-async def heartbeat():
-    while True:
-        print("ASYNCIO BEATING")
-        await asyncio.sleep(1)
 
 async def main():
     config = QuicConfiguration(is_client=True)
     config.verify_mode = False
     async with connect("127.0.0.1", 9999, configuration=config, create_protocol=GameClient) as protocol:
 
-        asyncio.create_task(heartbeat())
         global root
         root = tk.Tk()
         root.geometry("800x600")
@@ -446,7 +392,7 @@ async def main():
                 print(fps)
                 net_timer = 0.0
 
-            await asyncio.sleep(0.05)
+            await asyncio.sleep(0)
 
 if __name__ == "__main__":
     try:
