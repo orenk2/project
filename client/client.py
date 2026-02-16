@@ -7,7 +7,6 @@ import time
 import tkinter as tk
 
 TITLE_FONT = ("Arial",24,"bold")
-player_id = "7"
 
 
 
@@ -129,17 +128,17 @@ class GameClient(QuicConnectionProtocol):
 
             else:
                 try:
-                    # example server message: "1 10 20;2 15 30"
+                    # example server message: "10 20;15 30"
                     self.players = event.data.decode().split(";")
                     for p in self.players:
-                        pid, x, y = p.split()
-                        self.players_positions[int(pid)] = (float(x), float(y))
+                        x, y = p.split()
+                        self.players_positions[p] = (float(x), float(y))
                 except Exception as e:
                     print("Error parsing server broadcast:", e)
 
     def send_coordinates(self, x, y):
         stream_id = self._quic.get_next_available_stream_id()
-        msg = f"{player_id} {x} {y}".encode()  # 2 is this client’s ID
+        msg = f"move {x} {y}".encode()  # 2 is this client’s ID
         self._quic.send_stream_data(stream_id, msg, end_stream=True)
         self.transmit()
 
@@ -212,7 +211,6 @@ class GameView(arcade.View):
 
         self.guy_sprite = arcade.TextureAnimationSprite(animation=self.dAnimation, scale=1)
         self.guy_sprite.position = self.guy_x, self.guy_y
-        self.player_list.append(self.guy_sprite)
 
         self.overworld_map = arcade.load_tilemap("graphics/map/world.tmx", scaling=1)
         objects = self.overworld_map.sprite_lists["Objects"]
@@ -234,15 +232,10 @@ class GameView(arcade.View):
             self.other_sprites = {}  # {player_id: {"sprite": Sprite, "animation": Animation}}
 
         # Update other players
-        for p in self.other_players_positions:
+        for index, p in enumerate(self.other_players_positions):
             data = p.split()
-            pid = data[0]
-            if pid == player_id:
-                continue  # skip yourself
-
-            x, y = float(data[1]), float(data[2])
-            # optional: read direction if server sends it
-            direction = data[3] if len(data) > 3 else "down"
+            x, y = float(data[0]), float(data[1])
+            direction = data[2] if len(data) > 2 else "down"
 
             # choose animation based on direction
             if direction == "left":
@@ -254,14 +247,14 @@ class GameView(arcade.View):
             else:
                 anim = self.dAnimation
 
-            # create sprite if not exists
-            if pid not in self.other_sprites:
+            # create sprite if it doesn't exist
+            if index not in self.other_sprites:
                 sprite = arcade.TextureAnimationSprite(animation=anim, scale=1)
-                self.other_sprites[pid] = {"sprite": sprite, "animation": anim}
+                self.other_sprites[index] = {"sprite": sprite, "animation": anim}
                 self.player_list.append(sprite)
 
             # update sprite position and animation
-            sprite_info = self.other_sprites[pid]
+            sprite_info = self.other_sprites[index]
             sprite_info["sprite"].position = x, y
             if sprite_info["animation"] != anim:
                 sprite_info["sprite"].animation = anim
