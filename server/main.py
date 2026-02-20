@@ -27,7 +27,6 @@ class GameServer(QuicConnectionProtocol):
     def quic_event_received(self, event):
         if isinstance(event, StreamDataReceived):
             msg = event.data.decode().split(" ")
-            # try:
             if msg[0]== "login":
                 username = msg[1]
                 password = msg[2]
@@ -62,34 +61,43 @@ class GameServer(QuicConnectionProtocol):
                 if confirmed == True:
                     player_new_id = Add_player(username, password)
                     print("New player:", player_new_id)
-            elif msg[0]== "move":
+            elif msg[0] == "move":
+                if len(msg) < 3:
+                    return  # ignore incomplete packet
+
                 x, y = float(msg[1]), float(msg[2])
+                direction = str(msg[3])
+
                 id = connection[self]
-                change_player_place(id,x,y)
-                cords = get_player_position(id)
-                clients_coordinates[id] = (x, y)
+                # change_player_place(id,x,y)
+                clients_coordinates[id] = (x, y, direction)
                 # broadcast updated positions
-                self.broadcast_positions()
-                # except Exception as error:
-                    # print("Error parsing message:", error)
+
 
     def broadcast_positions(self):
-        # iterate over all connected clients
-        for client in connected_clients:
-            # create a string of all positions **except this client**
-            data = ";".join(
-                f"{x} {y}"
-                for pid, (x, y) in clients_coordinates.items()
-            )
-            data_bytes = data.encode()
 
+        data = ";".join(
+            f"{x} {y} {direction}"
+            for pid, (x, y, direction) in clients_coordinates.items()
+        ).encode()
+
+        for client in connected_clients:
             stream_id = client._quic.get_next_available_stream_id()
-            client._quic.send_stream_data(stream_id, data_bytes, end_stream=True)
+            client._quic.send_stream_data(stream_id, data, end_stream=True)
+
+        for client in connected_clients:
             client.transmit()
 
 
 async def main():
+    async def tick_loop():
+        while True:
+            await asyncio.sleep(0.05)
+            if connected_clients:
+                next(iter(connected_clients)).broadcast_positions()
+
     print("Starting server")
+
     config = QuicConfiguration(is_client=False)
     config.load_cert_chain(certfile="cert.pem", keyfile="key.pem")
 
@@ -99,8 +107,11 @@ async def main():
         configuration=config,
         create_protocol=GameServer
     )
-    # keep server running
-    await asyncio.get_event_loop().create_future()
+
+    asyncio.create_task(tick_loop())  # START LOOP FIRST
+
+    await asyncio.get_event_loop().create_future()  # then block forever
+
 
 if __name__ == "__main__":
     create_db()

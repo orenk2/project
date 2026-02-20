@@ -9,8 +9,6 @@ import tkinter as tk
 TITLE_FONT = ("Arial",24,"bold")
 
 
-
-
 def clear_window(window):
     for widget in window.winfo_children():
         widget.destroy()
@@ -83,7 +81,6 @@ class GameClient(QuicConnectionProtocol):
     def quic_event_received(self, event):
         if isinstance(event, StreamDataReceived):
             msg = event.data.decode().split(" ")
-            print(msg)
             if msg[0] == "login":
                 got_in = msg[1]
 
@@ -136,9 +133,9 @@ class GameClient(QuicConnectionProtocol):
                 except Exception as e:
                     print("Error parsing server broadcast:", e)
 
-    def send_coordinates(self, x, y):
+    def send_coordinates(self, x, y, direction):
         stream_id = self._quic.get_next_available_stream_id()
-        msg = f"move {x} {y}".encode()  # 2 is this client’s ID
+        msg = f"move {x} {y} {direction}".encode()  # 2 is this client’s ID
         self._quic.send_stream_data(stream_id, msg, end_stream=True)
         self.transmit()
 
@@ -180,29 +177,34 @@ class GameView(arcade.View):
         sheet1 = arcade.load_spritesheet("graphics/guysheet1.png")
         texture_list = sheet1.get_texture_grid(size=(128, 128), columns=4, count=16)
 
-        dFrame1 = arcade.TextureKeyframe(texture_list[0])
-        dFrame2 = arcade.TextureKeyframe(texture_list[1])
-        dFrame3 = arcade.TextureKeyframe(texture_list[2])
-        dFrame4 = arcade.TextureKeyframe(texture_list[3])
-        dFrames = [dFrame1, dFrame2, dFrame3, dFrame4]
+        dFrames = [
+            arcade.TextureKeyframe(texture_list[0]),
+            arcade.TextureKeyframe(texture_list[1]),
+            arcade.TextureKeyframe(texture_list[2]),
+            arcade.TextureKeyframe(texture_list[3])
+        ]
 
-        lFrame1 = arcade.TextureKeyframe(texture_list[4])
-        lFrame2 = arcade.TextureKeyframe(texture_list[5])
-        lFrame3 = arcade.TextureKeyframe(texture_list[6])
-        lFrame4 = arcade.TextureKeyframe(texture_list[7])
-        lFrames = [lFrame1, lFrame2, lFrame3, lFrame4]
+        lFrames = [
+            arcade.TextureKeyframe(texture_list[4]),
+            arcade.TextureKeyframe(texture_list[5]),
+            arcade.TextureKeyframe(texture_list[6]),
+            arcade.TextureKeyframe(texture_list[7])
+        ]
 
-        rFrame1 = arcade.TextureKeyframe(texture_list[8])
-        rFrame2 = arcade.TextureKeyframe(texture_list[9])
-        rFrame3 = arcade.TextureKeyframe(texture_list[10])
-        rFrame4 = arcade.TextureKeyframe(texture_list[11])
-        rFrames = [rFrame1, rFrame2, rFrame3, rFrame4]
+        rFrames = [
+            arcade.TextureKeyframe(texture_list[8]),
+            arcade.TextureKeyframe(texture_list[9]),
+            arcade.TextureKeyframe(texture_list[10]),
+            arcade.TextureKeyframe(texture_list[11])
+        ]
 
-        uFrame1 = arcade.TextureKeyframe(texture_list[12])
-        uFrame2 = arcade.TextureKeyframe(texture_list[13])
-        uFrame3 = arcade.TextureKeyframe(texture_list[14])
-        uFrame4 = arcade.TextureKeyframe(texture_list[15])
-        uFrames = [uFrame1, uFrame2, uFrame3, uFrame4]
+        uFrames = [
+            arcade.TextureKeyframe(texture_list[12]),
+            arcade.TextureKeyframe(texture_list[13]),
+            arcade.TextureKeyframe(texture_list[14]),
+            arcade.TextureKeyframe(texture_list[15])
+        ]
+
 
         self.dAnimation = arcade.TextureAnimation(dFrames)
         self.lAnimation = arcade.TextureAnimation(lFrames)
@@ -234,8 +236,10 @@ class GameView(arcade.View):
         # Update other players
         for index, p in enumerate(self.other_players_positions):
             data = p.split()
+            if len(data) < 3:
+                return  # ignore incomplete packet
             x, y = float(data[0]), float(data[1])
-            direction = data[2] if len(data) > 2 else "down"
+            direction = str(data[2])
 
             # choose animation based on direction
             if direction == "left":
@@ -320,6 +324,17 @@ class GameView(arcade.View):
         if symbol == arcade.key.S:
             self.directions["down"] = False
 
+    def get_direction(self):
+        if self.directions["left"]:
+            return "left"
+        if self.directions["right"]:
+            return "right"
+        if self.directions["up"]:
+            return "up"
+        if self.directions["down"]:
+            return "down"
+        return "down"
+
     def on_update(self, delta_time: float) -> None:
         self.collision_ig.update()
 
@@ -380,7 +395,10 @@ async def main():
             window.flip()
             net_timer += dt
             if net_timer >= 0.05:
-                protocol.send_coordinates(game_view.guy_sprite.center_x, game_view.guy_sprite.center_y)
+                protocol.send_coordinates(
+                    game_view.guy_sprite.center_x,
+                    game_view.guy_sprite.center_y,
+                    game_view.get_direction())
                 fps = 1.0 / dt if dt > 0 else 0.0
                 print(fps)
                 net_timer = 0.0
