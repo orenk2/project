@@ -1,3 +1,5 @@
+from unittest import skip
+
 import arcade
 import asyncio
 from aioquic.asyncio import connect, QuicConnectionProtocol
@@ -10,7 +12,8 @@ TITLE_FONT = ("Arial",24,"bold")
 player_id = "7"
 
 
-
+def on_close():
+    pass
 
 def clear_window(window):
     for widget in window.winfo_children():
@@ -355,9 +358,9 @@ async def main():
     config = QuicConfiguration(is_client=True)
     config.verify_mode = False
     async with connect("127.0.0.1", 9999, configuration=config, create_protocol=GameClient) as protocol:
-
         global root
         root = tk.Tk()
+        root.protocol("WM_DELETE_WINDOW", on_close)
         root.geometry("800x600")
         root.resizable(False, False)
         log_in_screen(protocol)
@@ -368,32 +371,37 @@ async def main():
                 await asyncio.sleep(0.01)
         except tk.TclError:
             pass
-        window = arcade.Window(title="hapoel zona", fullscreen=False)
-        game_view = GameView()
-        window.show_view(game_view)
-        last_time = time.perf_counter()
-        net_timer = 0.0
+            window = arcade.Window(title="hapoel zona", fullscreen=False)
+            game_view = GameView()
+            window.show_view(game_view)
+            last_time = time.perf_counter()
+            net_timer = 0.0
 
-        while True:
-            current_time = time.perf_counter()
-            dt = current_time - last_time
-            last_time = current_time
+            while not window.has_exit:
+                target_dt = 1/120
+                current_time = time.perf_counter()
+                dt = current_time - last_time
+                last_time = current_time
 
-            window.dispatch_events()
-            game_view.on_update(dt)
-            window.clear()
-            game_view.other_players_positions = protocol.get_players()
-            game_view.on_draw()
-            window.flip()
-            net_timer += dt
-            if net_timer >= 0.05:
-                protocol.send_coordinates(game_view.guy_sprite.center_x, game_view.guy_sprite.center_y)
-                fps = 1.0 / dt if dt > 0 else 0.0
-                print(fps)
-                net_timer = 0.0
+                window.dispatch_events()
+                game_view.on_update(dt)
+                window.clear()
+                game_view.other_players_positions = protocol.get_players()
+                game_view.on_draw()
+                window.flip()
+                net_timer += dt
+                if net_timer >= 0.05:
+                    protocol.send_coordinates(game_view.guy_sprite.center_x, game_view.guy_sprite.center_y)
+                    fps = 1.0 / dt if dt > 0 else 0.0
+                    print(fps)
+                    net_timer = 0.0
 
-            await asyncio.sleep(0)
-
+                frame_time = time.perf_counter() - current_time
+                sleep_time = target_dt - frame_time
+                if sleep_time > 0:
+                    await asyncio.sleep(sleep_time)
+                else:
+                    await asyncio.sleep(0)
 if __name__ == "__main__":
     try:
         asyncio.run(main())
