@@ -1,3 +1,5 @@
+from unittest import skip
+
 import arcade
 import asyncio
 from aioquic.asyncio import connect, QuicConnectionProtocol
@@ -8,6 +10,9 @@ import tkinter as tk
 
 TITLE_FONT = ("Arial",24,"bold")
 
+
+def on_close():
+    pass
 
 def clear_window(window):
     for widget in window.winfo_children():
@@ -124,14 +129,17 @@ class GameClient(QuicConnectionProtocol):
                     result.grid(row=7, column=2, columnspan=2)
 
             else:
-                try:
-                    # example server message: "10 20;15 30"
-                    self.players = event.data.decode().split(";")
-                    for p in self.players:
-                        x, y = p.split()
-                        self.players_positions[p] = (float(x), float(y))
-                except Exception as e:
-                    print("Error parsing server broadcast:", e)
+                # example server message: "10 20 left;15 30 right"
+                raw_players = event.data.decode().split(";")
+                # build a fresh list of current players
+                new_players_positions = {}
+                for p in raw_players:
+                    if not p.strip():
+                        continue
+                    x, y, direction = p.split()    # use a tuple of (x,y,direction) as value, key can be index
+                    new_players_positions[p] = (float(x), float(y), direction)# replace old players with the new snapshot
+                    self.players_positions = new_players_positions
+                    self.players = list(new_players_positions.keys())
 
     def send_coordinates(self, x, y, direction):
         stream_id = self._quic.get_next_available_stream_id()
@@ -221,25 +229,19 @@ class GameView(arcade.View):
 
         self.camera = arcade.camera.Camera2D()
 
-    def on_draw(self) -> None:
+    def on_draw(self):
         self.camera.use()
         self.clear((255, 255, 255))
-
-        # Draw the map layers first
         self.overworld_map.sprite_lists["Ground"].draw()
         self.overworld_map.sprite_lists["Objects"].draw()
-
-        # Initialize storage for other player sprites if it doesn't exist
-        if not hasattr(self, "other_sprites"):
-            self.other_sprites = {}  # {player_id: {"sprite": Sprite, "animation": Animation}}
 
         # Update other players
         for index, p in enumerate(self.other_players_positions):
             data = p.split()
             if len(data) < 3:
-                return  # ignore incomplete packet
+                continue
             x, y = float(data[0]), float(data[1])
-            direction = str(data[2])
+            direction = data[2]
 
             # choose animation based on direction
             if direction == "left":
@@ -251,7 +253,7 @@ class GameView(arcade.View):
             else:
                 anim = self.dAnimation
 
-            # create sprite if it doesn't exist
+            # create sprite only if it doesn't exist
             if index not in self.other_sprites:
                 sprite = arcade.TextureAnimationSprite(animation=anim, scale=1)
                 self.other_sprites[index] = {"sprite": sprite, "animation": anim}
@@ -264,8 +266,9 @@ class GameView(arcade.View):
                 sprite_info["sprite"].animation = anim
                 sprite_info["animation"] = anim
 
-        # Draw all players including yourself
+        # Draw all sprites
         self.player_list.draw()
+
     def on_key_press(self, symbol: int, modifiers: int) -> None:
         if symbol == arcade.key.LEFT:
             self.directions["left"] = True
@@ -363,9 +366,9 @@ async def main():
     config = QuicConfiguration(is_client=True)
     config.verify_mode = False
     async with connect("127.0.0.1", 9999, configuration=config, create_protocol=GameClient) as protocol:
-
         global root
         root = tk.Tk()
+        root.protocol("WM_DELETE_WINDOW", on_close)
         root.geometry("800x600")
         root.resizable(False, False)
         log_in_screen(protocol)
@@ -376,34 +379,52 @@ async def main():
                 await asyncio.sleep(0.01)
         except tk.TclError:
             pass
-        window = arcade.Window(title="hapoel zona", fullscreen=False)
-        game_view = GameView()
-        window.show_view(game_view)
-        last_time = time.perf_counter()
-        net_timer = 0.0
+            # After login (Tkinter closed)
+            # Fullscreen
+            window = arcade.Window(title="hapoel zona",width=1600, height=900)
+            game_view = GameView()
+            window.show_view(game_view)
 
-        while True:
-            current_time = time.perf_counter()
-            dt = current_time - last_time
-            last_time = current_time
+            last_time = time.perf_counter()
+            net_timer = 0.0
 
-            window.dispatch_events()
-            game_view.on_update(dt)
-            window.clear()
-            game_view.other_players_positions = protocol.get_players()
-            game_view.on_draw()
-            window.flip()
-            net_timer += dt
-            if net_timer >= 0.05:
-                protocol.send_coordinates(
-                    game_view.guy_sprite.center_x,
-                    game_view.guy_sprite.center_y,
-                    game_view.get_direction())
-                fps = 1.0 / dt if dt > 0 else 0.0
-                print(fps)
-                net_timer = 0.0
+            while not window.has_exit:
+                target_dt = 1 / 120
+                current_time = time.perf_counter()
+                dt = current_time - last_time
+                last_time = current_time
 
-            await asyncio.sleep(0)
+                # Dispatch Arcade events
+                window.dispatch_events()
+
+                # Update game logic
+                game_view.on_update(dt)
+
+                # Update network positions
+                game_view.other_players_positions = protocol.get_players()
+
+                # Draw
+                window.clear()
+                game_view.on_draw()
+                window.flip()
+
+                # Send player coordinates every 50ms
+                net_timer += dt
+                if net_timer >= 0.05:
+                    protocol.send_coordinates(
+                        game_view.guy_sprite.center_x,
+                        game_view.guy_sprite.center_y,
+                        game_view.get_direction()
+                    )
+                    net_timer = 0.0
+
+                # Frame timing
+                frame_time = time.perf_counter() - current_time
+                sleep_time = target_dt - frame_time
+                if sleep_time > 0:
+                    await asyncio.sleep(sleep_time)
+                else:
+                    await asyncio.sleep(0)
 
 if __name__ == "__main__":
     try:

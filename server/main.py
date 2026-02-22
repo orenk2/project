@@ -3,6 +3,7 @@ from aioquic.asyncio import serve
 from aioquic.asyncio.protocol import QuicConnectionProtocol
 from aioquic.quic.configuration import QuicConfiguration
 from aioquic.quic.events import StreamDataReceived
+from aioquic.quic.events import ConnectionTerminated
 import sqlite3
 from pathlib import Path
 from db.db import create_db
@@ -22,9 +23,18 @@ class GameServer(QuicConnectionProtocol):
     def connection_made(self, transport):
         super().connection_made(transport)
         connected_clients.add(self)  # add this client
-        print(f"Client connected. Total: {len(connected_clients)}")
+        print(f"Client connected Total: {len(connected_clients)}")
 
     def quic_event_received(self, event):
+
+        if isinstance(event, ConnectionTerminated):
+            if self in connection:
+                del clients_coordinates[connection[self]]
+                del connection[self]
+                connected_clients.remove(self)  # add this client
+                print(f"Client connected Total: {len(connected_clients)}")
+            return
+
         if isinstance(event, StreamDataReceived):
             msg = event.data.decode().split(" ")
             if msg[0]== "login":
@@ -32,14 +42,15 @@ class GameServer(QuicConnectionProtocol):
                 password = msg[2]
 
                 got_in = True
-                new_id = get_player_id(username,password)
-                if new_id == None:
+                new_id = get_player_id(username, password)
+                if new_id is None:
                     got_in = False
+                else:
+                    new_id = new_id[0]  # normalize type
                 if got_in and new_id in connection.values():
                     got_in = False
                 if got_in == True:
-                    print("returning player:", new_id[0])
-                    connection[self] = new_id[0]
+                    connection[self] = new_id
                 msg = f"login {got_in}".encode()
                 self._quic.send_stream_data(event.stream_id,msg,end_stream=False)
                 self.transmit()
@@ -72,7 +83,6 @@ class GameServer(QuicConnectionProtocol):
                 # change_player_place(id,x,y)
                 clients_coordinates[id] = (x, y, direction)
                 # broadcast updated positions
-
 
     def broadcast_positions(self):
 
