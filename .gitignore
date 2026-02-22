@@ -5,4 +5,4 @@
 /httpRequests/
 server/*.pem
 server/*.key
-server/db/*.db
+server/db/game.db
