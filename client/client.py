@@ -11,7 +11,6 @@ import tkinter as tk
 TITLE_FONT = ("Arial",24,"bold")
 player_id = "7"
 
-
 def on_close():
     pass
 
@@ -22,7 +21,6 @@ def clear_window(window):
 def to_game_pressed():
     root.quit()     # exits the UI loop
     root.destroy()
-
 
 def log_in_submit(self):
     #getting input from boxes
@@ -57,8 +55,6 @@ def sign_up_screen(self):
     submit_button.grid(row=8, column=2, padx=15, pady=15)
     log_in_button = tk.Button(root,text="to log in", command=lambda :log_in_screen(self))
     log_in_button.grid(row=9,column=2,padx=30,pady=15)
-
-
 
 def log_in_screen(self):
     clear_window(root)
@@ -351,8 +347,6 @@ class GameView(arcade.View):
 
         self.guy_sprite.position = self.guy_x, self.guy_y
         self.camera.position = self.guy_x, self.guy_y
-
-
 
 async def main():
     config = QuicConfiguration(is_client=True)
