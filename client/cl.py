@@ -9,7 +9,6 @@ import time
 import tkinter as tk
 
 TITLE_FONT = ("Arial",24,"bold")
-player_id = "2"
 
 
 def on_close():
@@ -87,7 +86,6 @@ class GameClient(QuicConnectionProtocol):
     def quic_event_received(self, event):
         if isinstance(event, StreamDataReceived):
             msg = event.data.decode().split(" ")
-            print(msg)
             if msg[0] == "login":
                 got_in = msg[1]
 
@@ -131,18 +129,21 @@ class GameClient(QuicConnectionProtocol):
                     result.grid(row=7, column=2, columnspan=2)
 
             else:
-                try:
-                    # example server message: "1 10 20;2 15 30"
-                    self.players = event.data.decode().split(";")
-                    for p in self.players:
-                        pid, x, y = p.split()
-                        self.players_positions[int(pid)] = (float(x), float(y))
-                except Exception as e:
-                    print("Error parsing server broadcast:", e)
+                # example server message: "10 20 left;15 30 right"
+                raw_players = event.data.decode().split(";")
+                # build a fresh list of current players
+                new_players_positions = {}
+                for p in raw_players:
+                    if not p.strip():
+                        continue
+                    x, y, direction = p.split()    # use a tuple of (x,y,direction) as value, key can be index
+                    new_players_positions[p] = (float(x), float(y), direction)# replace old players with the new snapshot
+                    self.players_positions = new_players_positions
+                    self.players = list(new_players_positions.keys())
 
-    def send_coordinates(self, x, y):
+    def send_coordinates(self, x, y, direction):
         stream_id = self._quic.get_next_available_stream_id()
-        msg = f"{player_id} {x} {y}".encode()  # 2 is this client’s ID
+        msg = f"move {x} {y} {direction}".encode()  # 2 is this client’s ID
         self._quic.send_stream_data(stream_id, msg, end_stream=True)
         self.transmit()
 
@@ -184,29 +185,34 @@ class GameView(arcade.View):
         sheet1 = arcade.load_spritesheet("graphics/guysheet1.png")
         texture_list = sheet1.get_texture_grid(size=(128, 128), columns=4, count=16)
 
-        dFrame1 = arcade.TextureKeyframe(texture_list[0])
-        dFrame2 = arcade.TextureKeyframe(texture_list[1])
-        dFrame3 = arcade.TextureKeyframe(texture_list[2])
-        dFrame4 = arcade.TextureKeyframe(texture_list[3])
-        dFrames = [dFrame1, dFrame2, dFrame3, dFrame4]
+        dFrames = [
+            arcade.TextureKeyframe(texture_list[0]),
+            arcade.TextureKeyframe(texture_list[1]),
+            arcade.TextureKeyframe(texture_list[2]),
+            arcade.TextureKeyframe(texture_list[3])
+        ]
 
-        lFrame1 = arcade.TextureKeyframe(texture_list[4])
-        lFrame2 = arcade.TextureKeyframe(texture_list[5])
-        lFrame3 = arcade.TextureKeyframe(texture_list[6])
-        lFrame4 = arcade.TextureKeyframe(texture_list[7])
-        lFrames = [lFrame1, lFrame2, lFrame3, lFrame4]
+        lFrames = [
+            arcade.TextureKeyframe(texture_list[4]),
+            arcade.TextureKeyframe(texture_list[5]),
+            arcade.TextureKeyframe(texture_list[6]),
+            arcade.TextureKeyframe(texture_list[7])
+        ]
 
-        rFrame1 = arcade.TextureKeyframe(texture_list[8])
-        rFrame2 = arcade.TextureKeyframe(texture_list[9])
-        rFrame3 = arcade.TextureKeyframe(texture_list[10])
-        rFrame4 = arcade.TextureKeyframe(texture_list[11])
-        rFrames = [rFrame1, rFrame2, rFrame3, rFrame4]
+        rFrames = [
+            arcade.TextureKeyframe(texture_list[8]),
+            arcade.TextureKeyframe(texture_list[9]),
+            arcade.TextureKeyframe(texture_list[10]),
+            arcade.TextureKeyframe(texture_list[11])
+        ]
 
-        uFrame1 = arcade.TextureKeyframe(texture_list[12])
-        uFrame2 = arcade.TextureKeyframe(texture_list[13])
-        uFrame3 = arcade.TextureKeyframe(texture_list[14])
-        uFrame4 = arcade.TextureKeyframe(texture_list[15])
-        uFrames = [uFrame1, uFrame2, uFrame3, uFrame4]
+        uFrames = [
+            arcade.TextureKeyframe(texture_list[12]),
+            arcade.TextureKeyframe(texture_list[13]),
+            arcade.TextureKeyframe(texture_list[14]),
+            arcade.TextureKeyframe(texture_list[15])
+        ]
+
 
         self.dAnimation = arcade.TextureAnimation(dFrames)
         self.lAnimation = arcade.TextureAnimation(lFrames)
@@ -215,7 +221,6 @@ class GameView(arcade.View):
 
         self.guy_sprite = arcade.TextureAnimationSprite(animation=self.dAnimation, scale=1)
         self.guy_sprite.position = self.guy_x, self.guy_y
-        self.player_list.append(self.guy_sprite)
 
         self.overworld_map = arcade.load_tilemap("graphics/map/world.tmx", scaling=1)
         objects = self.overworld_map.sprite_lists["Objects"]
@@ -224,28 +229,19 @@ class GameView(arcade.View):
 
         self.camera = arcade.camera.Camera2D()
 
-    def on_draw(self) -> None:
+    def on_draw(self):
         self.camera.use()
         self.clear((255, 255, 255))
-
-        # Draw the map layers first
         self.overworld_map.sprite_lists["Ground"].draw()
         self.overworld_map.sprite_lists["Objects"].draw()
 
-        # Initialize storage for other player sprites if it doesn't exist
-        if not hasattr(self, "other_sprites"):
-            self.other_sprites = {}  # {player_id: {"sprite": Sprite, "animation": Animation}}
-
         # Update other players
-        for p in self.other_players_positions:
+        for index, p in enumerate(self.other_players_positions):
             data = p.split()
-            pid = data[0]
-            if pid == player_id:
-                continue  # skip yourself
-
-            x, y = float(data[1]), float(data[2])
-            # optional: read direction if server sends it
-            direction = data[3] if len(data) > 3 else "down"
+            if len(data) < 3:
+                continue
+            x, y = float(data[0]), float(data[1])
+            direction = data[2]
 
             # choose animation based on direction
             if direction == "left":
@@ -257,21 +253,22 @@ class GameView(arcade.View):
             else:
                 anim = self.dAnimation
 
-            # create sprite if not exists
-            if pid not in self.other_sprites:
+            # create sprite only if it doesn't exist
+            if index not in self.other_sprites:
                 sprite = arcade.TextureAnimationSprite(animation=anim, scale=1)
-                self.other_sprites[pid] = {"sprite": sprite, "animation": anim}
+                self.other_sprites[index] = {"sprite": sprite, "animation": anim}
                 self.player_list.append(sprite)
 
             # update sprite position and animation
-            sprite_info = self.other_sprites[pid]
+            sprite_info = self.other_sprites[index]
             sprite_info["sprite"].position = x, y
             if sprite_info["animation"] != anim:
                 sprite_info["sprite"].animation = anim
                 sprite_info["animation"] = anim
 
-        # Draw all players including yourself
+        # Draw all sprites
         self.player_list.draw()
+
     def on_key_press(self, symbol: int, modifiers: int) -> None:
         if symbol == arcade.key.LEFT:
             self.directions["left"] = True
@@ -330,6 +327,17 @@ class GameView(arcade.View):
         if symbol == arcade.key.S:
             self.directions["down"] = False
 
+    def get_direction(self):
+        if self.directions["left"]:
+            return "left"
+        if self.directions["right"]:
+            return "right"
+        if self.directions["up"]:
+            return "up"
+        if self.directions["down"]:
+            return "down"
+        return "down"
+
     def on_update(self, delta_time: float) -> None:
         self.collision_ig.update()
 
@@ -371,37 +379,53 @@ async def main():
                 await asyncio.sleep(0.01)
         except tk.TclError:
             pass
-            window = arcade.Window(title="hapoel zona", fullscreen=False)
+            # After login (Tkinter closed)
+            # Fullscreen
+            window = arcade.Window(title="hapoel zona",width=1600, height=900)
             game_view = GameView()
             window.show_view(game_view)
+
             last_time = time.perf_counter()
             net_timer = 0.0
 
             while not window.has_exit:
-                target_dt = 1/120
+                target_dt = 1 / 120
                 current_time = time.perf_counter()
                 dt = current_time - last_time
                 last_time = current_time
 
+                # Dispatch Arcade events
                 window.dispatch_events()
+
+                # Update game logic
                 game_view.on_update(dt)
-                window.clear()
+
+                # Update network positions
                 game_view.other_players_positions = protocol.get_players()
+
+                # Draw
+                window.clear()
                 game_view.on_draw()
                 window.flip()
+
+                # Send player coordinates every 50ms
                 net_timer += dt
                 if net_timer >= 0.05:
-                    protocol.send_coordinates(game_view.guy_sprite.center_x, game_view.guy_sprite.center_y)
-                    fps = 1.0 / dt if dt > 0 else 0.0
-                    print(fps)
+                    protocol.send_coordinates(
+                        game_view.guy_sprite.center_x,
+                        game_view.guy_sprite.center_y,
+                        game_view.get_direction()
+                    )
                     net_timer = 0.0
 
+                # Frame timing
                 frame_time = time.perf_counter() - current_time
                 sleep_time = target_dt - frame_time
                 if sleep_time > 0:
                     await asyncio.sleep(sleep_time)
                 else:
                     await asyncio.sleep(0)
+
 if __name__ == "__main__":
     try:
         asyncio.run(main())
