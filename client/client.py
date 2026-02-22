@@ -353,22 +353,27 @@ async def main():
 
             window.dispatch_events()
             game_view.on_update(dt)
+
+            # Get latest positions from server
             game_view.other_players_positions = protocol.get_players()
 
-            # Inside the "while not window.has_exit" loop in main():
             window.clear()
-            game_view.on_draw(dt)  # Pass the dt variable you already calculated above
+            # 1. We pass 'dt' to the draw function
+            game_view.on_draw(dt)
             window.flip()
 
+            # --- NETWORKING & MOVEMENT LINE ---
             net_timer += dt
-            if net_timer >= 0.05:
+            if net_timer >= 0.05:  # Send to server 20 times a second
                 direction = game_view.get_direction()
-                if direction != "none":
-                    protocol.send_coordinates(
-                        game_view.guy_sprite.center_x,
-                        game_view.guy_sprite.center_y,
-                        direction
-                    )
+
+                # Even if direction is "none", we send it so the server
+                # knows we stopped (this fixes the 'stuck walking' bug)
+                protocol.send_coordinates(
+                    game_view.guy_sprite.center_x,
+                    game_view.guy_sprite.center_y,
+                    direction
+                )
                 net_timer = 0.0
 
             frame_time = time.perf_counter() - current_time
