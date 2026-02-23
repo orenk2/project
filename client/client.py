@@ -6,6 +6,9 @@ from aioquic.asyncio import connect, QuicConnectionProtocol
 from aioquic.quic.configuration import QuicConfiguration
 from aioquic.quic.events import StreamDataReceived
 import time
+import tkinter as tk
+
+TITLE_FONT = ("Arial",24,"bold")
 player_id = "7"
 
 
@@ -80,20 +83,78 @@ class GameClient(QuicConnectionProtocol):
 
     def quic_event_received(self, event):
         if isinstance(event, StreamDataReceived):
-            try:
-                # example server message: "1 10 20;2 15 30"
-                self.players = event.data.decode().split(";")
-                for p in self.players:
-                    pid, x, y = p.split()
-                    self.players_positions[int(pid)] = (float(x), float(y))
-            except Exception as e:
-                print("Error parsing server broadcast:", e)
+            msg = event.data.decode().split(" ")
+            print(msg)
+            if msg[0] == "login":
+                got_in = msg[1]
+
+                if got_in == "True":
+                    clear_window(root)
+                    # padding
+                    root.grid_columnconfigure(0, weight=1)
+                    root.grid_columnconfigure(1, weight=1)
+                    root.grid_columnconfigure(2, weight=1)
+                    tk.Label(root).grid(row=1, column=1, pady=15)
+
+                    tk.Label(root, text="LOGGED IN SUCCESSFULLY", font=TITLE_FONT, fg="green").grid(row=0, column=1,
+                                                                                                    pady=10)
+
+                    to_game = tk.Button(root, text="to game", command=to_game_pressed, padx=20, pady=20)
+                    to_game.grid(row=2, column=1)
+
+                else:
+                    tk.Label(root, text="username or password incorrect", fg="red").grid(row=5, column=2, columnspan=2)
+
+            elif msg[0] == "signup":
+                confirmed = msg[1]
+                if confirmed == "True":
+                    clear_window(root)
+                    root.grid_columnconfigure(0, weight=1)
+                    root.grid_columnconfigure(1, weight=1)
+                    root.grid_columnconfigure(2, weight=1)
+                    tk.Label(root).grid(row=1, column=1, pady=15)
+
+                    tk.Label(root, text="SIGNED UP SUCCESSFULLY", font=TITLE_FONT, fg="green").grid(row=0, column=1,
+                                                                                                    pady=10)
+
+                    to_login = tk.Button(root, text="to log in", command=lambda: log_in_screen(self), padx=20, pady=20)
+                    to_login.grid(row=2, column=1)
+                else:
+                    result = tk.Label(root)
+                    result.grid(row=7, column=2, columnspan=5)
+                    result.destroy()
+                    result = tk.Label(root, text="username unavailable or password and confirmation do not match",
+                                      fg="red")
+                    result.grid(row=7, column=2, columnspan=2)
+
+            else:
+                try:
+                    # example server message: "1 10 20;2 15 30"
+                    self.players = event.data.decode().split(";")
+                    for p in self.players:
+                        pid, x, y = p.split()
+                        self.players_positions[int(pid)] = (float(x), float(y))
+                except Exception as e:
+                    print("Error parsing server broadcast:", e)
 
     def send_coordinates(self, x, y):
         stream_id = self._quic.get_next_available_stream_id()
         msg = f"{player_id} {x} {y}".encode()  # 2 is this client’s ID
         self._quic.send_stream_data(stream_id, msg, end_stream=True)
         self.transmit()
+
+    def send_login(self,username,password):
+        stream_id = self._quic.get_next_available_stream_id()
+        msg = f"login {username} {password}".encode()  # 2 is this client’s ID
+        self._quic.send_stream_data(stream_id, msg, end_stream=True)
+        self.transmit()
+
+    def send_signup(self,username,password,confirm_password):
+        stream_id = self._quic.get_next_available_stream_id()
+        msg = f"signup {username} {password} {confirm_password}".encode()  # 2 is this client’s ID
+        self._quic.send_stream_data(stream_id, msg, end_stream=True)
+        self.transmit()
+
 
     def get_players(self):
         return self.players
