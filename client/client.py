@@ -1,3 +1,5 @@
+from unittest import skip
+
 import arcade
 import asyncio
 from aioquic.asyncio import connect, QuicConnectionProtocol
@@ -5,6 +7,70 @@ from aioquic.quic.configuration import QuicConfiguration
 from aioquic.quic.events import StreamDataReceived
 import time
 player_id = "7"
+
+
+def on_close():
+    pass
+
+def clear_window(window):
+    for widget in window.winfo_children():
+        widget.destroy()
+
+def to_game_pressed():
+    root.quit()     # exits the UI loop
+    root.destroy()
+
+def log_in_submit(self):
+    #getting input from boxes
+    username = username_box.get()
+    password = password_box.get()
+    self.send_login(username, password)
+
+def sign_up_submit(self):
+    result = tk.Label(root)
+    result.grid(row=7,column=2,columnspan=5)
+    username =username_box.get()
+    password = password_box.get()
+    confirm_password = confirm_password_box.get()
+    self.send_signup(username,password,confirm_password)
+
+def sign_up_screen(self):
+    global username_box, password_box,confirm_password_box
+    clear_window(root)
+    tk.Label(root, ).grid(row=0, column=0, padx=30, pady=20)  # padding
+    # creating labels  input boxes and submit button
+    tk.Label(root, text="SIGN UP", font=TITLE_FONT).grid(row=0, column=2, padx=50, pady=20)
+    tk.Label(root, text="pick a Username:").grid(row=2, column=1, padx=10, pady=10)
+    tk.Label(root, text="pick a password:").grid(row=4, column=1, padx=10, pady=10)
+    tk.Label(root, text="confirm password:").grid(row=6,column=1,padx=10,pady=10)
+    username_box = tk.Entry(root)
+    username_box.grid(row=2, column=2)
+    password_box = tk.Entry(root)
+    password_box.grid(row=4, column=2)
+    confirm_password_box = tk.Entry(root)
+    confirm_password_box.grid(row=6,column=2)
+    submit_button = tk.Button(root, text="submit", command=lambda :sign_up_submit(self))
+    submit_button.grid(row=8, column=2, padx=15, pady=15)
+    log_in_button = tk.Button(root,text="to log in", command=lambda :log_in_screen(self))
+    log_in_button.grid(row=9,column=2,padx=30,pady=15)
+
+def log_in_screen(self):
+    clear_window(root)
+    tk.Label(root, ).grid(row=0, column=0, padx=30, pady=20)  # padding
+    # creating labels  input boxes and submit button
+    global username_box, password_box
+    tk.Label(root, text="LOG IN", font=TITLE_FONT).grid(row=0, column=2, padx=50, pady=20)
+    tk.Label(root, text="Username:").grid(row=2, column=1, padx=10, pady=10)
+    tk.Label(root, text="password:").grid(row=4, column=1, padx=10, pady=10)
+    tk.Label(root, text="no account yet?").grid(row=7, column=1, padx=15, pady=15)
+    sign_up_button = tk.Button(root, text="SIGN UP", command=lambda :sign_up_screen(self))
+    sign_up_button.grid(row=7, column=2, columnspan=2, padx=30, pady=15)
+    username_box = tk.Entry(root)
+    username_box.grid(row=2, column=2)
+    password_box = tk.Entry(root)
+    password_box.grid(row=4, column=2)
+    submit_button = tk.Button(root, text="submit", command=lambda :log_in_submit(self))
+    submit_button.grid(row=6, column=2, padx=15, pady=15)
 
 class GameClient(QuicConnectionProtocol):
     def __init__(self, *args, **kwargs):
@@ -225,33 +291,51 @@ class GameView(arcade.View):
 async def main():
     config = QuicConfiguration(is_client=True)
     config.verify_mode = False
-
     async with connect("127.0.0.1", 9999, configuration=config, create_protocol=GameClient) as protocol:
-        window = arcade.Window(title="hapoel zona", fullscreen=False)
-        game_view = GameView()
-        window.show_view(game_view)
-        last_time = time.perf_counter()
-        net_timer = 0.0
+        global root
+        root = tk.Tk()
+        root.protocol("WM_DELETE_WINDOW", on_close)
+        root.geometry("800x600")
+        root.resizable(False, False)
+        log_in_screen(protocol)
+        try:
+            while root.winfo_exists():
+                root.update_idletasks()
+                root.update()
+                await asyncio.sleep(0.01)
+        except tk.TclError:
+            pass
+            window = arcade.Window(title="hapoel zona", fullscreen=False)
+            game_view = GameView()
+            window.show_view(game_view)
+            last_time = time.perf_counter()
+            net_timer = 0.0
 
-        while True:
-            current_time = time.perf_counter()
-            dt = current_time - last_time
-            last_time = current_time
+            while not window.has_exit:
+                target_dt = 1/120
+                current_time = time.perf_counter()
+                dt = current_time - last_time
+                last_time = current_time
 
-            window.dispatch_events()
-            game_view.on_update(dt)
-            window.clear()
-            game_view.other_players_positions = protocol.get_players()
-            game_view.on_draw()
-            window.flip()
-            net_timer += dt
-            if net_timer >= 0.05:
-                protocol.send_coordinates(game_view.guy_sprite.center_x, game_view.guy_sprite.center_y)
-                fps = 1.0 / dt if dt > 0 else 0.0
-                print(fps)
-                net_timer = 0.0
+                window.dispatch_events()
+                game_view.on_update(dt)
+                window.clear()
+                game_view.other_players_positions = protocol.get_players()
+                game_view.on_draw()
+                window.flip()
+                net_timer += dt
+                if net_timer >= 0.05:
+                    protocol.send_coordinates(game_view.guy_sprite.center_x, game_view.guy_sprite.center_y)
+                    fps = 1.0 / dt if dt > 0 else 0.0
+                    print(fps)
+                    net_timer = 0.0
 
-            await asyncio.sleep(0)
+                frame_time = time.perf_counter() - current_time
+                sleep_time = target_dt - frame_time
+                if sleep_time > 0:
+                    await asyncio.sleep(sleep_time)
+                else:
+                    await asyncio.sleep(0)
 
 if __name__ == "__main__":
     try:
