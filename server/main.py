@@ -4,15 +4,15 @@ from aioquic.asyncio.protocol import QuicConnectionProtocol
 from aioquic.quic.configuration import QuicConfiguration
 from aioquic.quic.events import StreamDataReceived
 from aioquic.quic.events import ConnectionTerminated
-import sqlite3
-from pathlib import Path
+#import sqlite3
+#from pathlib import Path
 from db.db import create_db
 from db.db import Add_player
-from db.db import change_player_place # (player_id,x,y)
-from db.db import get_player_position # (player_id)
+#from db.db import change_player_place # (player_id,x,y)
+#from db.db import get_player_position # (player_id)
 from db.db import get_player_id # (username,password)
 from db.db import existing_user # (username)
-import tkinter as tk
+#import tkinter as tk
 
 connected_clients = set()
 clients_coordinates = {}
@@ -45,13 +45,14 @@ class GameServer(QuicConnectionProtocol):
                 new_id = get_player_id(username, password)
                 if new_id is None:
                     got_in = False
+                    new_id = 0
                 else:
                     new_id = new_id[0]  # normalize type
                 if got_in and new_id in connection.values():
                     got_in = False
-                if got_in == True:
+                if got_in:
                     connection[self] = new_id
-                msg = f"login {got_in}".encode()
+                msg = f"login {got_in} {new_id}".encode()
                 self._quic.send_stream_data(event.stream_id,msg,end_stream=False)
                 self.transmit()
             elif  msg[0]== "signup":
@@ -60,8 +61,7 @@ class GameServer(QuicConnectionProtocol):
                 confirm_password = msg[3]
                 confirmed = True
 
-                user = existing_user(username)
-                if user != None:
+                if existing_user(username):
                     confirmed = False
                 if password != confirm_password or password == '' or username == '':
                     confirmed = False
@@ -69,7 +69,7 @@ class GameServer(QuicConnectionProtocol):
                 msg = f"signup {confirmed}".encode()
                 self._quic.send_stream_data(event.stream_id, msg, end_stream=False)
                 self.transmit()
-                if confirmed == True:
+                if confirmed:
                     player_new_id = Add_player(username, password)
                     print("New player:", player_new_id)
             elif msg[0] == "move":
@@ -79,15 +79,14 @@ class GameServer(QuicConnectionProtocol):
                 x, y = float(msg[1]), float(msg[2])
                 direction = str(msg[3])
 
-                id = connection[self]
                 # change_player_place(id,x,y)
-                clients_coordinates[id] = (x, y, direction)
+                clients_coordinates[connection[self]] = (x, y, direction)
                 # broadcast updated positions
 
     def broadcast_positions(self):
 
         data = ";".join(
-            f"{x} {y} {direction}"
+            f"{pid} {x} {y} {direction}"
             for pid, (x, y, direction) in clients_coordinates.items()
         ).encode()
 
