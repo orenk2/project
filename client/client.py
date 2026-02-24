@@ -6,10 +6,11 @@ from aioquic.quic.configuration import QuicConfiguration
 from aioquic.quic.events import StreamDataReceived
 import time
 import tkinter as tk
+import struct
 #from pyglet.image import Animation
 
 TITLE_FONT = ("Arial", 24, "bold")
-player_id = 1
+player_id: int
 
 
 def on_close():
@@ -129,27 +130,53 @@ class GameClient(QuicConnectionProtocol):
                 for p in raw_players:
                     if not p.strip():
                         continue
-                    id, x, y, direction = p.split()  # use a tuple of (x,y,direction) as value
-                    new_players_positions[p] = (int(id), float(x), float(y), direction)
+                    pid, x, y, direction = p.split()  # use a tuple of (x,y,direction) as value
+                    pid = int(pid)
+                    x = int(x)
+                    y = int(y)
+                    direction = int(direction)  # <-- convert to int
+
+                    if direction == 1:
+                        direction = "up"
+                    elif direction == 2:
+                        direction = "left"
+                    elif direction == 3:
+                        direction = "down"
+                    else:
+                        direction = "right"
+                    new_players_positions[p] = (pid, x, y, direction)
                 # replace old players with the new snapshot
                 self.players_positions = new_players_positions
                 self.players = list(new_players_positions.keys())
 
     def send_coordinates(self, x, y, direction):
         stream_id = self._quic.get_next_available_stream_id()
-        msg = f"move {x} {y} {direction}".encode()
+        if direction == "up":
+            direction = 1
+        elif direction =="left":
+            direction = 2
+        elif direction =="down":
+            direction = 3
+        else:
+            direction = 4
+        # Pack x, y, direction as binary
+        packed_data = struct.pack("!HHB", int(x), int(y), int(direction))  # 2 bytes x, 2 bytes y, 1 byte direction
+        # Prepend the ASCII "move " (5 bytes)
+        msg = b"move " + packed_data
         self._quic.send_stream_data(stream_id, msg, end_stream=True)
         self.transmit()
 
     def send_login(self, username, password):
         stream_id = self._quic.get_next_available_stream_id()
-        msg = f"login {username} {password}".encode()
+        # concatenate the bytes directly, with a space separator for parsing
+        msg = b"login " + username.encode('utf-8') + b" " + password.encode('utf-8')
         self._quic.send_stream_data(stream_id, msg, end_stream=True)
         self.transmit()
 
     def send_signup(self, username, password, confirm_password):
         stream_id = self._quic.get_next_available_stream_id()
-        msg = f"signup {username} {password} {confirm_password}".encode()
+        msg = b"signup " + username.encode('utf-8') + b" " + password.encode('utf-8') + b" " + confirm_password.encode(
+            'utf-8')
         self._quic.send_stream_data(stream_id, msg, end_stream=True)
         self.transmit()
 
@@ -375,11 +402,9 @@ async def main():
 
             # --- NETWORKING & MOVEMENT LINE ---
             net_timer += dt
-            if net_timer >= 0.05:  # Send to server 20 times a second
+            moving = any(game_view.directions.values())  # use game_view, not self
+            if net_timer >= 0.05 and moving:  # send to server only if moving
                 direction = game_view.get_direction()
-
-                # Even if direction is "none", we send it so the server
-                # knows we stopped (this fixes the 'stuck walking' bug)
                 protocol.send_coordinates(
                     game_view.guy_sprite.center_x,
                     game_view.guy_sprite.center_y,
