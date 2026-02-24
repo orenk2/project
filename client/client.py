@@ -159,8 +159,8 @@ class GameClient(QuicConnectionProtocol):
             direction = 3
         else:
             direction = 4
-        # Pack x, y, direction as binary
-        packed_data = struct.pack("!HHB", int(x), int(y), int(direction))  # 2 bytes x, 2 bytes y, 1 byte direction
+        # Pack x, y, direction as binarya
+        packed_data = struct.pack("!hhB", int(x), int(y), int(direction))  # 2 bytes x, 2 bytes y, 1 byte direction
         # Prepend the ASCII "move " (5 bytes)
         msg = b"move " + packed_data
         self._quic.send_stream_data(stream_id, msg, end_stream=True)
