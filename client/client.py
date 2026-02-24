@@ -1,5 +1,4 @@
-from unittest import skip
-
+#from unittest import skip
 import arcade
 import asyncio
 from aioquic.asyncio import connect, QuicConnectionProtocol
@@ -7,10 +6,10 @@ from aioquic.quic.configuration import QuicConfiguration
 from aioquic.quic.events import StreamDataReceived
 import time
 import tkinter as tk
-
-TITLE_FONT = ("Arial",24,"bold")
-player_id = "7"
-
+#from pyglet.image import Animation
+import ast
+TITLE_FONT = ("Arial", 24, "bold")
+player_id = 1
 
 def on_close():
     pass
@@ -20,28 +19,28 @@ def clear_window(window):
         widget.destroy()
 
 def to_game_pressed():
-    root.quit()     # exits the UI loop
+    root.quit()  # exits the UI loop
     root.destroy()
 
 def log_in_submit(self):
-    #getting input from boxes
+    # getting input from boxes
     username = username_box.get()
     password = password_box.get()
     self.send_login(username, password)
 
 def sign_up_submit(self):
     result = tk.Label(root)
-    result.grid(row=7,column=2,columnspan=5)
-    username =username_box.get()
+    result.grid(row=7, column=2, columnspan=5)
+    username = username_box.get()
     password = password_box.get()
     confirm_password = confirm_password_box.get()
-    self.send_signup(username,password,confirm_password)
+    self.send_signup(username, password, confirm_password)
 
 def sign_up_screen(self):
-    global username_box, password_box,confirm_password_box
+    global username_box, password_box, confirm_password_box
     clear_window(root)
-    tk.Label(root, ).grid(row=0, column=0, padx=30, pady=20)  # padding
-    # creating labels  input boxes and submit button
+    tk.Label(root).grid(row=0, column=0, padx=30, pady=20)  # padding
+    # creating labels input boxes and submit button
     tk.Label(root, text="SIGN UP", font=TITLE_FONT).grid(row=0, column=2, padx=50, pady=20)
     tk.Label(root, text="pick a Username:").grid(row=2, column=1, padx=10, pady=10)
     tk.Label(root, text="pick a password:").grid(row=4, column=1, padx=10, pady=10)
@@ -51,28 +50,28 @@ def sign_up_screen(self):
     password_box = tk.Entry(root)
     password_box.grid(row=4, column=2)
     confirm_password_box = tk.Entry(root)
-    confirm_password_box.grid(row=6,column=2)
-    submit_button = tk.Button(root, text="submit", command=lambda :sign_up_submit(self))
+    confirm_password_box.grid(row=6, column=2)
+    submit_button = tk.Button(root, text="submit", command=lambda: sign_up_submit(self))
     submit_button.grid(row=8, column=2, padx=15, pady=15)
-    log_in_button = tk.Button(root,text="to log in", command=lambda :log_in_screen(self))
-    log_in_button.grid(row=9,column=2,padx=30,pady=15)
+    log_in_button = tk.Button(root, text="to log in", command=lambda: log_in_screen(self))
+    log_in_button.grid(row=9, column=2, padx=30, pady=15)
 
 def log_in_screen(self):
     clear_window(root)
-    tk.Label(root, ).grid(row=0, column=0, padx=30, pady=20)  # padding
-    # creating labels  input boxes and submit button
+    tk.Label(root).grid(row=0, column=0, padx=30, pady=20)  # padding
+    # creating labels input boxes and submit button
     global username_box, password_box
     tk.Label(root, text="LOG IN", font=TITLE_FONT).grid(row=0, column=2, padx=50, pady=20)
     tk.Label(root, text="Username:").grid(row=2, column=1, padx=10, pady=10)
     tk.Label(root, text="password:").grid(row=4, column=1, padx=10, pady=10)
     tk.Label(root, text="no account yet?").grid(row=7, column=1, padx=15, pady=15)
-    sign_up_button = tk.Button(root, text="SIGN UP", command=lambda :sign_up_screen(self))
+    sign_up_button = tk.Button(root, text="SIGN UP", command=lambda: sign_up_screen(self))
     sign_up_button.grid(row=7, column=2, columnspan=2, padx=30, pady=15)
     username_box = tk.Entry(root)
     username_box.grid(row=2, column=2)
     password_box = tk.Entry(root)
     password_box.grid(row=4, column=2)
-    submit_button = tk.Button(root, text="submit", command=lambda :log_in_submit(self))
+    submit_button = tk.Button(root, text="submit", command=lambda: log_in_submit(self))
     submit_button.grid(row=6, column=2, padx=15, pady=15)
 
 class GameClient(QuicConnectionProtocol):
@@ -80,14 +79,13 @@ class GameClient(QuicConnectionProtocol):
         super().__init__(*args, **kwargs)
         self.players_positions = {}
         self.players = []
+        self.chat_all = None
 
     def quic_event_received(self, event):
         if isinstance(event, StreamDataReceived):
             msg = event.data.decode().split(" ")
-            print(msg)
             if msg[0] == "login":
                 got_in = msg[1]
-
                 if got_in == "True":
                     clear_window(root)
                     # padding
@@ -95,13 +93,12 @@ class GameClient(QuicConnectionProtocol):
                     root.grid_columnconfigure(1, weight=1)
                     root.grid_columnconfigure(2, weight=1)
                     tk.Label(root).grid(row=1, column=1, pady=15)
-
                     tk.Label(root, text="LOGGED IN SUCCESSFULLY", font=TITLE_FONT, fg="green").grid(row=0, column=1,
                                                                                                     pady=10)
-
                     to_game = tk.Button(root, text="to game", command=to_game_pressed, padx=20, pady=20)
                     to_game.grid(row=2, column=1)
-
+                    global player_id
+                    player_id = int(msg[2])
                 else:
                     tk.Label(root, text="username or password incorrect", fg="red").grid(row=5, column=2, columnspan=2)
 
@@ -113,10 +110,8 @@ class GameClient(QuicConnectionProtocol):
                     root.grid_columnconfigure(1, weight=1)
                     root.grid_columnconfigure(2, weight=1)
                     tk.Label(root).grid(row=1, column=1, pady=15)
-
                     tk.Label(root, text="SIGNED UP SUCCESSFULLY", font=TITLE_FONT, fg="green").grid(row=0, column=1,
                                                                                                     pady=10)
-
                     to_login = tk.Button(root, text="to log in", command=lambda: log_in_screen(self), padx=20, pady=20)
                     to_login.grid(row=2, column=1)
                 else:
@@ -127,52 +122,66 @@ class GameClient(QuicConnectionProtocol):
                                       fg="red")
                     result.grid(row=7, column=2, columnspan=2)
 
+            elif msg[0] == "chat":
+                data = msg[1:]
+                joined = "".join(data)
+                self.chat_all = ast.literal_eval(joined)
+                print(self.chat_all)
+                print("ads")
+
             else:
-                try:
-                    # example server message: "1 10 20;2 15 30"
-                    self.players = event.data.decode().split(";")
-                    for p in self.players:
-                        pid, x, y = p.split()
-                        self.players_positions[int(pid)] = (float(x), float(y))
-                except Exception as e:
-                    print("Error parsing server broadcast:", e)
+                # example server message: "10 20 left;15 30 right"
+                raw_players = event.data.decode().split(";")
+                # build a fresh list of current players
+                new_players_positions = {}
+                for p in raw_players:
+                    if not p.strip():
+                        continue
+                    id, x, y, direction = p.split()  # use a tuple of (x,y,direction) as value
+                    new_players_positions[p] = (int(id), float(x), float(y), direction)
+                # replace old players with the new snapshot
+                self.players_positions = new_players_positions
+                self.players = list(new_players_positions.keys())
 
-    def send_coordinates(self, x, y):
+    def send_coordinates(self, x, y, direction):
         stream_id = self._quic.get_next_available_stream_id()
-        msg = f"{player_id} {x} {y}".encode()  # 2 is this client’s ID
+        msg = f"move {x} {y} {direction}".encode()
         self._quic.send_stream_data(stream_id, msg, end_stream=True)
         self.transmit()
 
-    def send_login(self,username,password):
+    def send_login(self, username, password):
         stream_id = self._quic.get_next_available_stream_id()
-        msg = f"login {username} {password}".encode()  # 2 is this client’s ID
+        msg = f"login {username} {password}".encode()
         self._quic.send_stream_data(stream_id, msg, end_stream=True)
         self.transmit()
 
-    def send_signup(self,username,password,confirm_password):
+    def send_signup(self, username, password, confirm_password):
         stream_id = self._quic.get_next_available_stream_id()
-        msg = f"signup {username} {password} {confirm_password}".encode()  # 2 is this client’s ID
+        msg = f"signup {username} {password} {confirm_password}".encode()
         self._quic.send_stream_data(stream_id, msg, end_stream=True)
         self.transmit()
 
+    def send_chat(self, chat):
+        stream_id = self._quic.get_next_available_stream_id()
+        msg = f"chat {chat}".encode()
+        self._quic.send_stream_data(stream_id, msg, end_stream=True)
+        self.transmit()
 
     def get_players(self):
-        return self.players
+        return self.players_positions
 
 class GameView(arcade.View):
     def __init__(self) -> None:
         super().__init__()
         self.other_players_positions = []
         self.other_sprites = {}
-
         self.player_list = arcade.SpriteList()
-        # self.house_list = arcade.SpriteList()
-
         self.guy_x = 1700
         self.guy_y = 2100
+        self.chat = []
+        self.send_chat_msg = False
         self.guy_speed = 275
         self.directions = {"left": False, "right": False, "up": False, "down": False}
-
         self.hit_box_base_color = (0, 0, 0, 255)
         self.hit_box_coll_color = (255, 0, 0, 255)
         self.colliding = False
@@ -181,34 +190,18 @@ class GameView(arcade.View):
         sheet1 = arcade.load_spritesheet("graphics/guysheet1.png")
         texture_list = sheet1.get_texture_grid(size=(128, 128), columns=4, count=16)
 
-        dFrame1 = arcade.TextureKeyframe(texture_list[0])
-        dFrame2 = arcade.TextureKeyframe(texture_list[1])
-        dFrame3 = arcade.TextureKeyframe(texture_list[2])
-        dFrame4 = arcade.TextureKeyframe(texture_list[3])
-        dFrames = [dFrame1, dFrame2, dFrame3, dFrame4]
+        # Define how fast the walk cycle should be (0.1 seconds per frame)
+        fd = 0.35
 
-        lFrame1 = arcade.TextureKeyframe(texture_list[4])
-        lFrame2 = arcade.TextureKeyframe(texture_list[5])
-        lFrame3 = arcade.TextureKeyframe(texture_list[6])
-        lFrame4 = arcade.TextureKeyframe(texture_list[7])
-        lFrames = [lFrame1, lFrame2, lFrame3, lFrame4]
+        d_frames = [arcade.TextureKeyframe(texture_list[i], duration=int(fd * 1000)) for i in range(0, 4)]
+        l_frames = [arcade.TextureKeyframe(texture_list[i], duration=int(fd * 1000)) for i in range(4, 8)]
+        r_frames = [arcade.TextureKeyframe(texture_list[i], duration=int(fd * 1000)) for i in range(8, 12)]
+        u_frames = [arcade.TextureKeyframe(texture_list[i], duration=int(fd * 1000)) for i in range(12, 16)]
 
-        rFrame1 = arcade.TextureKeyframe(texture_list[8])
-        rFrame2 = arcade.TextureKeyframe(texture_list[9])
-        rFrame3 = arcade.TextureKeyframe(texture_list[10])
-        rFrame4 = arcade.TextureKeyframe(texture_list[11])
-        rFrames = [rFrame1, rFrame2, rFrame3, rFrame4]
-
-        uFrame1 = arcade.TextureKeyframe(texture_list[12])
-        uFrame2 = arcade.TextureKeyframe(texture_list[13])
-        uFrame3 = arcade.TextureKeyframe(texture_list[14])
-        uFrame4 = arcade.TextureKeyframe(texture_list[15])
-        uFrames = [uFrame1, uFrame2, uFrame3, uFrame4]
-
-        self.dAnimation = arcade.TextureAnimation(dFrames)
-        self.lAnimation = arcade.TextureAnimation(lFrames)
-        self.rAnimation = arcade.TextureAnimation(rFrames)
-        self.uAnimation = arcade.TextureAnimation(uFrames)
+        self.dAnimation = arcade.TextureAnimation(d_frames)
+        self.lAnimation = arcade.TextureAnimation(l_frames)
+        self.rAnimation = arcade.TextureAnimation(r_frames)
+        self.uAnimation = arcade.TextureAnimation(u_frames)
 
         self.guy_sprite = arcade.TextureAnimationSprite(animation=self.dAnimation, scale=1)
         self.guy_sprite.position = self.guy_x, self.guy_y
@@ -216,137 +209,145 @@ class GameView(arcade.View):
 
         self.overworld_map = arcade.load_tilemap("graphics/map/world.tmx", scaling=1)
         objects = self.overworld_map.sprite_lists["Objects"]
-
-        self.collision_ig = arcade.PhysicsEngineSimple(self.guy_sprite,walls=objects)
-
+        self.collision_ig = arcade.PhysicsEngineSimple(self.guy_sprite, walls=objects)
         self.camera = arcade.camera.Camera2D()
+        self.last_direction = "down"
 
     def on_draw(self) -> None:
         self.camera.use()
         self.clear((255, 255, 255))
-
-        # Draw the map layers first
         self.overworld_map.sprite_lists["Ground"].draw()
         self.overworld_map.sprite_lists["Objects"].draw()
 
         # Initialize storage for other player sprites if it doesn't exist
         if not hasattr(self, "other_sprites"):
-            self.other_sprites = {}  # {player_id: {"sprite": Sprite, "animation": Animation}}
+            self.other_sprites = {}
 
-        # Update other players
-        for p in self.other_players_positions:
-            data = p.split()
-            pid = data[0]
+        for key, (pid, x, y, direction) in self.other_players_positions.items():
             if pid == player_id:
-                continue  # skip yourself
-
-            x, y = float(data[1]), float(data[2])
-            # optional: read direction if server sends it
-            direction = data[3] if len(data) > 3 else "down"
-
-            # choose animation based on direction
+               continue  # skip yourself
+            # --- PART 1: DETERMINING THE ANIMATION ---
             if direction == "left":
                 anim = self.lAnimation
             elif direction == "right":
                 anim = self.rAnimation
             elif direction == "up":
                 anim = self.uAnimation
-            else:
+            elif direction == "down":
                 anim = self.dAnimation
+            else:
+                anim = None
 
-            # create sprite if not exists
             if pid not in self.other_sprites:
-                sprite = arcade.TextureAnimationSprite(animation=anim, scale=1)
-                self.other_sprites[pid] = {"sprite": sprite, "animation": anim}
+                starting_anim = anim if anim else self.dAnimation
+                sprite = arcade.TextureAnimationSprite(animation=starting_anim, scale=1)
+                self.other_sprites[pid] = {"sprite": sprite, "animation": starting_anim}
                 self.player_list.append(sprite)
 
-            # update sprite position and animation
             sprite_info = self.other_sprites[pid]
-            sprite_info["sprite"].position = x, y
-            if sprite_info["animation"] != anim:
+
+            # --- THE FIX: Change the sprite's direction ---
+            # This tells the sprite to actually switch textures to the new direction
+            if anim and sprite_info["sprite"].animation != anim:
                 sprite_info["sprite"].animation = anim
-                sprite_info["animation"] = anim
+
+            # --- PART 2: DETERMINING THE SPEED ---
+            if sprite_info["sprite"].position != (x, y):
+                sprite_info["sprite"].position = x, y
+                # This 0.01 is your speed control
+                sprite_info["sprite"].update_animation(0.01)
+            else:
+                sprite_info["sprite"].current_frame = 0
 
         # Draw all players including yourself
         self.player_list.draw()
+
     def on_key_press(self, symbol: int, modifiers: int) -> None:
-        if symbol == arcade.key.LEFT:
+        if symbol in (arcade.key.LEFT, arcade.key.A):
             self.directions["left"] = True
-            self.guy_sprite.animation = self.lAnimation
-
-        if symbol == arcade.key.RIGHT:
+        if symbol in (arcade.key.RIGHT, arcade.key.D):
             self.directions["right"] = True
-            self.guy_sprite.animation = self.rAnimation
-
-        if symbol == arcade.key.UP:
+        if symbol in (arcade.key.UP, arcade.key.W):
             self.directions["up"] = True
-            self.guy_sprite.animation = self.uAnimation
-
-        if symbol == arcade.key.DOWN:
+        if symbol in (arcade.key.DOWN, arcade.key.S):
             self.directions["down"] = True
-            self.guy_sprite.animation = self.dAnimation
-
-        if symbol == arcade.key.A:
-            self.directions["left"] = True
-            self.guy_sprite.animation = self.lAnimation
-
-        if symbol == arcade.key.D:
-            self.directions["right"] = True
-            self.guy_sprite.animation = self.rAnimation
-
-        if symbol == arcade.key.W:
-            self.directions["up"] = True
-            self.guy_sprite.animation = self.uAnimation
-
-        if symbol == arcade.key.S:
-            self.directions["down"] = True
-            self.guy_sprite.animation = self.dAnimation
+        if symbol == arcade.key.C:
+            self.chat.append(input(""))
+            print(self.chat)
+            self.send_chat_msg = True
 
     def on_key_release(self, symbol: int, modifiers: int) -> None:
-        if symbol == arcade.key.LEFT:
+        if symbol in (arcade.key.LEFT, arcade.key.A):
             self.directions["left"] = False
-
-        if symbol == arcade.key.RIGHT:
+        if symbol in (arcade.key.RIGHT, arcade.key.D):
             self.directions["right"] = False
-
-        if symbol == arcade.key.UP:
+        if symbol in (arcade.key.UP, arcade.key.W):
             self.directions["up"] = False
-
-        if symbol == arcade.key.DOWN:
+        if symbol in (arcade.key.DOWN, arcade.key.S):
             self.directions["down"] = False
 
-        if symbol == arcade.key.A:
-            self.directions["left"] = False
-
-        if symbol == arcade.key.D:
-            self.directions["right"] = False
-
-        if symbol == arcade.key.W:
-            self.directions["up"] = False
-
-        if symbol == arcade.key.S:
-            self.directions["down"] = False
+    def get_direction(self):
+        if self.directions["left"]:
+            return "left"
+        if self.directions["right"]:
+            return "right"
+        if self.directions["up"]:
+            return "up"
+        if self.directions["down"]:
+            return "down"
+        return "none"
 
     def on_update(self, delta_time: float) -> None:
         self.collision_ig.update()
 
-        if self.directions['left']:
-            self.guy_x -= self.guy_speed * delta_time
-            self.player_list.update_animation(delta_time)
+        # Movement logic
+        if self.directions['left']: self.guy_x -= self.guy_speed * delta_time
+        if self.directions['right']: self.guy_x += self.guy_speed * delta_time
+        if self.directions['up']: self.guy_y += self.guy_speed * delta_time
+        if self.directions['down']: self.guy_y -= self.guy_speed * delta_time
 
-        if self.directions['right']:
-            self.guy_x += self.guy_speed * delta_time
-            self.player_list.update_animation(delta_time)
-
-        if self.directions['up']:
-            self.guy_y += self.guy_speed * delta_time
-            self.player_list.update_animation(delta_time)
-
-        if self.directions['down']:
-            self.guy_y -= self.guy_speed * delta_time
-            self.player_list.update_animation(delta_time)
+        # Update player list animations
+        self.player_list.update_animation(delta_time)  # Ensure we are updating the animations
 
         self.guy_sprite.position = self.guy_x, self.guy_y
+
+        moving = any(self.directions.values())
+
+        # Here we control the animation states
+        if moving:
+            new_animation = None
+            if self.directions["left"]:
+                new_animation = self.lAnimation
+                self.last_direction = "left"
+            elif self.directions["right"]:
+                new_animation = self.rAnimation
+                self.last_direction = "right"
+            elif self.directions["up"]:
+                new_animation = self.uAnimation
+                self.last_direction = "up"
+            elif self.directions["down"]:
+                new_animation = self.dAnimation
+                self.last_direction = "down"
+
+            # Check if we need to change to a new animation
+            if new_animation and self.guy_sprite.animation != new_animation:
+                self.guy_sprite.animation = new_animation
+
+            # Advance the frame while moving
+            self.guy_sprite.update_animation(delta_time)
+        else:
+            # Idle logic: immediately set frame to idle
+            self.guy_sprite.current_frame = 0  # Reset frame to the idle state for the last direction
+            # Optional: Reset sprite animation based on your desired idle frame behavior
+            if self.last_direction == "left":
+                self.guy_sprite.animation = self.lAnimation
+            elif self.last_direction == "right":
+                self.guy_sprite.animation = self.rAnimation
+            elif self.last_direction == "up":
+                self.guy_sprite.animation = self.uAnimation
+            elif self.last_direction == "down":
+                self.guy_sprite.animation = self.dAnimation
+
         self.camera.position = self.guy_x, self.guy_y
 
 async def main():
@@ -359,6 +360,7 @@ async def main():
         root.geometry("800x600")
         root.resizable(False, False)
         log_in_screen(protocol)
+
         try:
             while root.winfo_exists():
                 root.update_idletasks()
@@ -372,31 +374,47 @@ async def main():
             last_time = time.perf_counter()
             net_timer = 0.0
 
-            while not window.has_exit:
-                target_dt = 1/120
-                current_time = time.perf_counter()
-                dt = current_time - last_time
-                last_time = current_time
+        while not window.has_exit:
+            target_dt = 1 / 60
+            current_time = time.perf_counter()
+            dt = current_time - last_time
+            last_time = current_time
 
-                window.dispatch_events()
-                game_view.on_update(dt)
-                window.clear()
-                game_view.other_players_positions = protocol.get_players()
-                game_view.on_draw()
-                window.flip()
-                net_timer += dt
-                if net_timer >= 0.05:
-                    protocol.send_coordinates(game_view.guy_sprite.center_x, game_view.guy_sprite.center_y)
-                    fps = 1.0 / dt if dt > 0 else 0.0
-                    print(fps)
-                    net_timer = 0.0
+            window.dispatch_events()
+            game_view.on_update(dt)
 
-                frame_time = time.perf_counter() - current_time
-                sleep_time = target_dt - frame_time
-                if sleep_time > 0:
-                    await asyncio.sleep(sleep_time)
-                else:
-                    await asyncio.sleep(0)
+            # Get latest positions from server
+            game_view.other_players_positions = protocol.get_players()
+
+            window.clear()
+            # 1. We pass 'dt' to the draw function
+            game_view.on_draw()
+            window.flip()
+
+            # --- NETWORKING & MOVEMENT LINE ---
+            net_timer += dt
+            if net_timer >= 0.05:  # Send to server 20 times a second
+                direction = game_view.get_direction()
+
+                # Even if direction is "none", we send it so the server
+                # knows we stopped (this fixes the 'stuck walking' bug)
+                protocol.send_coordinates(
+                    game_view.guy_sprite.center_x,
+                    game_view.guy_sprite.center_y,
+                    direction
+                )
+                net_timer = 0.0
+                if game_view.send_chat_msg:
+                    protocol.send_chat(game_view.chat)
+                    game_view.send_chat_msg = False
+
+
+            frame_time = time.perf_counter() - current_time
+            sleep_time = target_dt - frame_time
+            if sleep_time > 0:
+                await asyncio.sleep(sleep_time)
+            else:
+                await asyncio.sleep(0)
 
 if __name__ == "__main__":
     try:

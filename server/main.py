@@ -3,44 +3,56 @@ from aioquic.asyncio import serve
 from aioquic.asyncio.protocol import QuicConnectionProtocol
 from aioquic.quic.configuration import QuicConfiguration
 from aioquic.quic.events import StreamDataReceived
-import sqlite3
-from pathlib import Path
+from aioquic.quic.events import ConnectionTerminated
+#import sqlite3
+#from pathlib import Path
 from db.db import create_db
 from db.db import Add_player
-from db.db import change_player_place # (player_id,x,y)
-from db.db import get_player_position # (player_id)
-import tkinter as tk
+#from db.db import change_player_place # (player_id,x,y)
+#from db.db import get_player_position # (player_id)
+from db.db import get_player_id # (username,password)
+from db.db import existing_user # (username)
+#import tkinter as tk
+import ast
 
 connected_clients = set()
 clients_coordinates = {}
-existing_users = {'ADAM1' : '2009', 'ADAM2' : '22/3', '':''}#dict for now, instead of data base
-
+connection = {}
 
 class GameServer(QuicConnectionProtocol):
     def connection_made(self, transport):
         super().connection_made(transport)
-        player_new_id = Add_player()
-        print("New player:", player_new_id)
-        print(str(self))
         connected_clients.add(self)  # add this client
-        print(f"Client connected. Total: {len(connected_clients)}")
+        print(f"Client connected Total: {len(connected_clients)}")
 
     def quic_event_received(self, event):
+
+        if isinstance(event, ConnectionTerminated):
+            if self in connection:
+                del clients_coordinates[connection[self]]
+                del connection[self]
+                connected_clients.remove(self)  # add this client
+                print(f"Client connected Total: {len(connected_clients)}")
+            return
+
         if isinstance(event, StreamDataReceived):
             msg = event.data.decode().split(" ")
-            # try:
-            print(msg)
             if msg[0]== "login":
                 username = msg[1]
                 password = msg[2]
 
-                got_in = None
-                for user in existing_users:
-
-                    if username == user and password == existing_users[
-                        user]:  # means user exists and password is right
-                        got_in = True
-                msg = f"login {got_in}".encode()
+                got_in = True
+                new_id = get_player_id(username, password)
+                if new_id is None:
+                    got_in = False
+                    new_id = 0
+                else:
+                    new_id = new_id[0]  # normalize type
+                if got_in and new_id in connection.values():
+                    got_in = False
+                if got_in:
+                    connection[self] = new_id
+                msg = f"login {got_in} {new_id}".encode()
                 self._quic.send_stream_data(event.stream_id,msg,end_stream=False)
                 self.transmit()
             elif  msg[0]== "signup":
@@ -49,40 +61,67 @@ class GameServer(QuicConnectionProtocol):
                 confirm_password = msg[3]
                 confirmed = True
 
-                for user in existing_users:#existing_users is a dict for now and not a db check
-                    if username == user:
-                        confirmed = False
-                        break
+                if existing_user(username):
+                    confirmed = False
                 if password != confirm_password or password == '' or username == '':
                     confirmed = False
 
                 msg = f"signup {confirmed}".encode()
                 self._quic.send_stream_data(event.stream_id, msg, end_stream=False)
                 self.transmit()
-            else:
-                player_id = int(msg[0])
+                if confirmed:
+                    player_new_id = Add_player(username, password)
+                    print("New player:", player_new_id)
+            elif msg[0] == "move":
+                if len(msg) < 3:
+                    return  # ignore incomplete packet
+
                 x, y = float(msg[1]), float(msg[2])
-                change_player_place(player_id,x,y)
-                cords = get_player_position(player_id)
-                print(cords)
-                clients_coordinates[player_id] = (x, y)
+                direction = str(msg[3])
+
+                # change_player_place(id,x,y)
+                clients_coordinates[connection[self]] = (x, y, direction)
                 # broadcast updated positions
-                self.broadcast_positions() # IDK what that shit is, but it crushes the whole code
-                # except Exception as error:
-                    # print("Error parsing message:", error)
-    def broadcast_positions(self):
-        # create a simple string of all positions
-        # format: "id1 x1 y1;id2 x2 y2;..."
-        data = ";".join(f"{pid} {x} {y}" for pid, (x, y) in clients_coordinates.items())
-        data_bytes = data.encode()
+            elif msg[0] == "chat":
+                data = msg[1:]
+                joined = "".join(data)
+                result = ast.literal_eval(joined)
+                print(result)
+
+                self.broadcast_chat(result)
+
+    def broadcast_chat(self, chat):
+        data = f"chat {chat}".encode()
         for client in connected_clients:
             stream_id = client._quic.get_next_available_stream_id()
-            client._quic.send_stream_data(stream_id, data_bytes, end_stream=True)
+            client._quic.send_stream_data(stream_id, data, end_stream=True)
+
+        for client in connected_clients:
             client.transmit()
 
+    def broadcast_positions(self):
+
+        data = ";".join(
+            f"{pid} {x} {y} {direction}"
+            for pid, (x, y, direction) in clients_coordinates.items()
+        ).encode()
+
+        for client in connected_clients:
+            stream_id = client._quic.get_next_available_stream_id()
+            client._quic.send_stream_data(stream_id, data, end_stream=True)
+
+        for client in connected_clients:
+            client.transmit()
 
 async def main():
+    async def tick_loop():
+        while True:
+            await asyncio.sleep(0.05)
+            if connected_clients:
+                next(iter(connected_clients)).broadcast_positions()
+
     print("Starting server")
+
     config = QuicConfiguration(is_client=False)
     config.load_cert_chain(certfile="cert.pem", keyfile="key.pem")
 
@@ -92,8 +131,10 @@ async def main():
         configuration=config,
         create_protocol=GameServer
     )
-    # keep server running
-    await asyncio.get_event_loop().create_future()
+
+    asyncio.create_task(tick_loop())  # START LOOP FIRST
+
+    await asyncio.get_event_loop().create_future()  # then block forever
 
 if __name__ == "__main__":
     create_db()
