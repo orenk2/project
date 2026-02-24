@@ -8,10 +8,10 @@ import time
 import tkinter as tk
 import struct
 #from pyglet.image import Animation
+import ast
 
 TITLE_FONT = ("Arial", 24, "bold")
 player_id: int
-
 
 def on_close():
     pass
@@ -76,12 +76,12 @@ def log_in_screen(self):
     submit_button = tk.Button(root, text="submit", command=lambda: log_in_submit(self))
     submit_button.grid(row=6, column=2, padx=15, pady=15)
 
-
 class GameClient(QuicConnectionProtocol):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.players_positions = {}
         self.players = []
+        self.chat_all = None
 
     def quic_event_received(self, event):
         if isinstance(event, StreamDataReceived):
@@ -103,6 +103,7 @@ class GameClient(QuicConnectionProtocol):
                     player_id = int(msg[2])
                 else:
                     tk.Label(root, text="username or password incorrect", fg="red").grid(row=5, column=2, columnspan=2)
+                return
             elif msg[0] == "signup":
                 confirmed = msg[1]
                 if confirmed == "True":
@@ -122,6 +123,16 @@ class GameClient(QuicConnectionProtocol):
                     result = tk.Label(root, text="username unavailable or password and confirmation do not match",
                                       fg="red")
                     result.grid(row=7, column=2, columnspan=2)
+                return
+
+            data = event.data
+
+            if data.startswith(b"chat"):
+                header, length = struct.unpack("!4sH", data[:6])
+                message = data[6:6 + length].decode("utf-8")
+                print(message)
+                self.chat_all = message
+                return
             else:
                 # example server message: "10 20 left;15 30 right"
                 raw_players = event.data.decode().split(";")
@@ -129,6 +140,9 @@ class GameClient(QuicConnectionProtocol):
                 new_players_positions = {}
                 for p in raw_players:
                     if not p.strip():
+                        continue
+                    parts = p.split()
+                    if len(parts) != 4:
                         continue
                     pid, x, y, direction = p.split()  # use a tuple of (x,y,direction) as value
                     pid = int(pid)
@@ -148,6 +162,7 @@ class GameClient(QuicConnectionProtocol):
                 # replace old players with the new snapshot
                 self.players_positions = new_players_positions
                 self.players = list(new_players_positions.keys())
+                return
 
     def send_coordinates(self, x, y, direction):
         stream_id = self._quic.get_next_available_stream_id()
@@ -166,7 +181,7 @@ class GameClient(QuicConnectionProtocol):
         self._quic.send_stream_data(stream_id, msg, end_stream=True)
         self.transmit()
 
-    def send_login(self, username, password):
+    def send_login(self,username,password):
         stream_id = self._quic.get_next_available_stream_id()
         # concatenate the bytes directly, with a space separator for parsing
         msg = b"login " + username.encode('utf-8') + b" " + password.encode('utf-8')
@@ -180,9 +195,16 @@ class GameClient(QuicConnectionProtocol):
         self._quic.send_stream_data(stream_id, msg, end_stream=True)
         self.transmit()
 
+    def send_chat(self, chat):
+        print("SENDING CHAT:", chat)
+        stream_id = self._quic.get_next_available_stream_id()
+        encoded = chat.encode("utf-8")
+        packet = struct.pack("!4sH", b"chat", len(encoded)) + encoded
+        self._quic.send_stream_data(stream_id, packet, end_stream=True)
+        self.transmit()
+
     def get_players(self):
         return self.players_positions
-
 
 class GameView(arcade.View):
     def __init__(self) -> None:
@@ -192,6 +214,8 @@ class GameView(arcade.View):
         self.player_list = arcade.SpriteList()
         self.guy_x = 1700
         self.guy_y = 2100
+        self.chat = []
+        self.send_chat_msg = False
         self.guy_speed = 275
         self.directions = {"left": False, "right": False, "up": False, "down": False}
         self.hit_box_base_color = (0, 0, 0, 255)
@@ -358,7 +382,6 @@ class GameView(arcade.View):
 
         self.camera.position = self.guy_x, self.guy_y
 
-
 async def main():
     config = QuicConfiguration(is_client=True)
     config.verify_mode = False
@@ -418,7 +441,6 @@ async def main():
                 await asyncio.sleep(sleep_time)
             else:
                 await asyncio.sleep(0)
-
 
 if __name__ == "__main__":
     try:

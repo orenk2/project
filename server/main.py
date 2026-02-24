@@ -14,6 +14,7 @@ from db.db import get_player_id # (username,password)
 from db.db import existing_user # (username)
 #import tkinter as tk
 import struct
+import ast
 
 connected_clients = set()
 clients_coordinates = {}
@@ -29,9 +30,10 @@ class GameServer(QuicConnectionProtocol):
     def quic_event_received(self, event):
         if isinstance(event, ConnectionTerminated):
             if self in connection:
-                del clients_coordinates[connection[self]]
+                pid = connection[self]
+                clients_coordinates.pop(pid, None)
                 del connection[self]
-                connected_clients.remove(self)
+                connected_clients.discard(self)
                 print(f"Client disconnected. Total: {len(connected_clients)}")
             return
 
@@ -91,6 +93,23 @@ class GameServer(QuicConnectionProtocol):
                 # direction is already an int (1=up, 2=left, 3=down, 4=right)
                 clients_coordinates[connection[self]] = (x, y, direction)
                 # broadcast updated positions...
+            elif data.startswith(b"chat"):
+                header, length = struct.unpack("!4sH", data[:6])
+                message = data[6:6 + length].decode("utf-8")
+
+                print(message)
+                self.broadcast_chat(message)
+
+    def broadcast_chat(self, chat):
+        encoded = chat.encode("utf-8")
+        packet = struct.pack("!4sH", b"chat", len(encoded)) + encoded
+
+        for client in connected_clients:
+            stream_id = client._quic.get_next_available_stream_id()
+            client._quic.send_stream_data(stream_id, packet, end_stream=True)
+
+        for client in connected_clients:
+            client.transmit()
 
     @staticmethod
     def broadcast_positions():
@@ -105,7 +124,6 @@ class GameServer(QuicConnectionProtocol):
 
         for client in connected_clients:
             client.transmit()
-
 
 async def main():
     async def tick_loop():
