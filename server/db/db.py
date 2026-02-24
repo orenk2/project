@@ -12,19 +12,18 @@ def create_db():
     conn.close()
     print("Database created and schema applied!")
 
-def Add_player(x=1700.0, y=2100.0):
+def Add_player(username, password, x=1700.0, y=2100.0):
     conn = sqlite3.connect(DB_PATH, timeout=5)
 
     cursor = conn.cursor()
     cursor.execute(
-        "INSERT INTO players (x, y) VALUES (?, ?)",
-        (x, y)
+        "INSERT INTO players (username, password, x, y) VALUES (?, ?, ?, ?)",
+        (username, password, x, y)
     )
     conn.commit()
     player_id = cursor.lastrowid
     conn.close()
     return player_id
-
 
 def change_player_place(player_id,x,y):
     """Update a player's health and/or position"""
@@ -51,16 +50,39 @@ def get_player_position(player_id):
     conn = sqlite3.connect(DB_PATH)
 
     cursor = conn.cursor()
-    print("looking for player_id:", player_id)
-    cursor.execute("SELECT id FROM players")
-    print("all ids:", cursor.fetchall())
 
     cursor.execute("SELECT x, y FROM players WHERE id = ?", (player_id,))
     result = cursor.fetchone()
-    print(f"the result is {result}")
     conn.close()
     return result  # returns a tuple like (0.0, 0.0)
 
+def get_player_id(username, password):
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+
+    cursor.execute(
+        "SELECT id FROM players WHERE username = ? AND password = ?",
+        (username, password)
+    )
+
+    result = cursor.fetchone()
+    conn.close()
+
+    return result
+
+def existing_user(username):
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+
+    cursor.execute(
+        "SELECT id FROM players WHERE username = ?",
+        (username,)
+    )
+
+    result = cursor.fetchone()
+    conn.close()
+
+    return result
 
 # Paths
 DB_PATH = Path(__file__).parent / "game.db"
