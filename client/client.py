@@ -7,10 +7,9 @@ from aioquic.quic.events import StreamDataReceived
 import time
 import tkinter as tk
 #from pyglet.image import Animation
-
+import ast
 TITLE_FONT = ("Arial", 24, "bold")
 player_id = 1
-
 
 def on_close():
     pass
@@ -75,12 +74,12 @@ def log_in_screen(self):
     submit_button = tk.Button(root, text="submit", command=lambda: log_in_submit(self))
     submit_button.grid(row=6, column=2, padx=15, pady=15)
 
-
 class GameClient(QuicConnectionProtocol):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.players_positions = {}
         self.players = []
+        self.chat_all = None
 
     def quic_event_received(self, event):
         if isinstance(event, StreamDataReceived):
@@ -102,6 +101,7 @@ class GameClient(QuicConnectionProtocol):
                     player_id = int(msg[2])
                 else:
                     tk.Label(root, text="username or password incorrect", fg="red").grid(row=5, column=2, columnspan=2)
+
             elif msg[0] == "signup":
                 confirmed = msg[1]
                 if confirmed == "True":
@@ -121,6 +121,14 @@ class GameClient(QuicConnectionProtocol):
                     result = tk.Label(root, text="username unavailable or password and confirmation do not match",
                                       fg="red")
                     result.grid(row=7, column=2, columnspan=2)
+
+            elif msg[0] == "chat":
+                data = msg[1:]
+                joined = "".join(data)
+                self.chat_all = ast.literal_eval(joined)
+                print(self.chat_all)
+                print("ads")
+
             else:
                 # example server message: "10 20 left;15 30 right"
                 raw_players = event.data.decode().split(";")
@@ -153,9 +161,14 @@ class GameClient(QuicConnectionProtocol):
         self._quic.send_stream_data(stream_id, msg, end_stream=True)
         self.transmit()
 
+    def send_chat(self, chat):
+        stream_id = self._quic.get_next_available_stream_id()
+        msg = f"chat {chat}".encode()
+        self._quic.send_stream_data(stream_id, msg, end_stream=True)
+        self.transmit()
+
     def get_players(self):
         return self.players_positions
-
 
 class GameView(arcade.View):
     def __init__(self) -> None:
@@ -165,6 +178,8 @@ class GameView(arcade.View):
         self.player_list = arcade.SpriteList()
         self.guy_x = 1700
         self.guy_y = 2100
+        self.chat = []
+        self.send_chat_msg = False
         self.guy_speed = 275
         self.directions = {"left": False, "right": False, "up": False, "down": False}
         self.hit_box_base_color = (0, 0, 0, 255)
@@ -256,6 +271,10 @@ class GameView(arcade.View):
             self.directions["up"] = True
         if symbol in (arcade.key.DOWN, arcade.key.S):
             self.directions["down"] = True
+        if symbol == arcade.key.C:
+            self.chat.append(input(""))
+            print(self.chat)
+            self.send_chat_msg = True
 
     def on_key_release(self, symbol: int, modifiers: int) -> None:
         if symbol in (arcade.key.LEFT, arcade.key.A):
@@ -331,7 +350,6 @@ class GameView(arcade.View):
 
         self.camera.position = self.guy_x, self.guy_y
 
-
 async def main():
     config = QuicConfiguration(is_client=True)
     config.verify_mode = False
@@ -386,6 +404,10 @@ async def main():
                     direction
                 )
                 net_timer = 0.0
+                if game_view.send_chat_msg:
+                    protocol.send_chat(game_view.chat)
+                    game_view.send_chat_msg = False
+
 
             frame_time = time.perf_counter() - current_time
             sleep_time = target_dt - frame_time
@@ -393,7 +415,6 @@ async def main():
                 await asyncio.sleep(sleep_time)
             else:
                 await asyncio.sleep(0)
-
 
 if __name__ == "__main__":
     try:

@@ -13,11 +13,11 @@ from db.db import Add_player
 from db.db import get_player_id # (username,password)
 from db.db import existing_user # (username)
 #import tkinter as tk
+import ast
 
 connected_clients = set()
 clients_coordinates = {}
 connection = {}
-
 
 class GameServer(QuicConnectionProtocol):
     def connection_made(self, transport):
@@ -82,6 +82,22 @@ class GameServer(QuicConnectionProtocol):
                 # change_player_place(id,x,y)
                 clients_coordinates[connection[self]] = (x, y, direction)
                 # broadcast updated positions
+            elif msg[0] == "chat":
+                data = msg[1:]
+                joined = "".join(data)
+                result = ast.literal_eval(joined)
+                print(result)
+
+                self.broadcast_chat(result)
+
+    def broadcast_chat(self, chat):
+        data = f"chat {chat}".encode()
+        for client in connected_clients:
+            stream_id = client._quic.get_next_available_stream_id()
+            client._quic.send_stream_data(stream_id, data, end_stream=True)
+
+        for client in connected_clients:
+            client.transmit()
 
     def broadcast_positions(self):
 
@@ -96,7 +112,6 @@ class GameServer(QuicConnectionProtocol):
 
         for client in connected_clients:
             client.transmit()
-
 
 async def main():
     async def tick_loop():
@@ -120,7 +135,6 @@ async def main():
     asyncio.create_task(tick_loop())  # START LOOP FIRST
 
     await asyncio.get_event_loop().create_future()  # then block forever
-
 
 if __name__ == "__main__":
     create_db()
