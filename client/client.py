@@ -286,14 +286,16 @@ class GameView(arcade.View):
         if self.directions['right']: self.guy_x += self.guy_speed * delta_time
         if self.directions['up']: self.guy_y += self.guy_speed * delta_time
         if self.directions['down']: self.guy_y -= self.guy_speed * delta_time
-        self.player_list.update_animation(delta_time)
+
+        # Update player list animations
+        self.player_list.update_animation(delta_time)  # Ensure we are updating the animations
 
         self.guy_sprite.position = self.guy_x, self.guy_y
 
         moving = any(self.directions.values())
 
+        # Here we control the animation states
         if moving:
-            # --- FIX 2: Only change animation if it's NOT already playing ---
             new_animation = None
             if self.directions["left"]:
                 new_animation = self.lAnimation
@@ -308,15 +310,24 @@ class GameView(arcade.View):
                 new_animation = self.dAnimation
                 self.last_direction = "down"
 
-            # Check if we actually need to swap animations
+            # Check if we need to change to a new animation
             if new_animation and self.guy_sprite.animation != new_animation:
                 self.guy_sprite.animation = new_animation
 
-            # Advance the frame
+            # Advance the frame while moving
             self.guy_sprite.update_animation(delta_time)
         else:
-            # Idle logic: Stay on frame 0 of the last direction
-            self.guy_sprite.current_frame = 0
+            # Idle logic: immediately set frame to idle
+            self.guy_sprite.current_frame = 0  # Reset frame to the idle state for the last direction
+            # Optional: Reset sprite animation based on your desired idle frame behavior
+            if self.last_direction == "left":
+                self.guy_sprite.animation = self.lAnimation
+            elif self.last_direction == "right":
+                self.guy_sprite.animation = self.rAnimation
+            elif self.last_direction == "up":
+                self.guy_sprite.animation = self.uAnimation
+            elif self.last_direction == "down":
+                self.guy_sprite.animation = self.dAnimation
 
         self.camera.position = self.guy_x, self.guy_y
 
