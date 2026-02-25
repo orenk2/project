@@ -8,7 +8,6 @@ import time
 import tkinter as tk
 import struct
 #from pyglet.image import Animation
-import ast
 
 TITLE_FONT = ("Arial", 24, "bold")
 player_id: int
@@ -125,13 +124,11 @@ class GameClient(QuicConnectionProtocol):
                     result.grid(row=7, column=2, columnspan=2)
                 return
 
-            data = event.data
-
-            if data.startswith(b"chat"):
-                header, length = struct.unpack("!4sH", data[:6])
-                message = data[6:6 + length].decode("utf-8")
-                print(message)
-                self.chat_all = message
+            elif msg[0] == "chat":
+                data = msg[1:]
+                joined = "".join(data)
+                print(joined)
+                print("ads")
                 return
             else:
                 # example server message: "10 20 left;15 30 right"
@@ -214,7 +211,7 @@ class GameView(arcade.View):
         self.player_list = arcade.SpriteList()
         self.guy_x = 1700
         self.guy_y = 2100
-        self.chat = []
+        self.chat = ""
         self.send_chat_msg = False
         self.guy_speed = 275
         self.directions = {"left": False, "right": False, "up": False, "down": False}
@@ -307,6 +304,9 @@ class GameView(arcade.View):
             self.directions["up"] = True
         if symbol in (arcade.key.DOWN, arcade.key.S):
             self.directions["down"] = True
+        if symbol == arcade.key.C:
+            self.chat = input("")
+            self.send_chat_msg = True
 
     def on_key_release(self, symbol: int, modifiers: int) -> None:
         if symbol in (arcade.key.LEFT, arcade.key.A):
@@ -434,6 +434,10 @@ async def main():
                     direction
                 )
                 net_timer = 0.0
+
+            if game_view.send_chat_msg:
+                protocol.send_chat(game_view.chat)
+                game_view.send_chat_msg = False
 
             frame_time = time.perf_counter() - current_time
             sleep_time = target_dt - frame_time

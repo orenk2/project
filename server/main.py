@@ -40,10 +40,18 @@ class GameServer(QuicConnectionProtocol):
         if isinstance(event, StreamDataReceived):
             data = event.data
 
+            # binary chat
+            if data.startswith(b"chat"):
+                header, length = struct.unpack("!4sH", data[:6])  # fix: proper struct format
+                message = data[6:6 + length].decode("utf-8")
+                print(message)
+                self.broadcast_chat(message)
+                return
+
             # --- LOGIN ---
             if data.startswith(b"login "):
                 # strip the "login " prefix
-                payload = data[6:]  # everything after b"login "
+                payload = data[6:]  # everythichang after b"login "
                 parts = payload.split(b" ", 1)  # split into username and password
                 if len(parts) < 2:
                     return
@@ -93,20 +101,12 @@ class GameServer(QuicConnectionProtocol):
                 # direction is already an int (1=up, 2=left, 3=down, 4=right)
                 clients_coordinates[connection[self]] = (x, y, direction)
                 # broadcast updated positions...
-            elif data.startswith(b"chat"):
-                header, length = struct.unpack("!4sH", data[:6])
-                message = data[6:6 + length].decode("utf-8")
-
-                print(message)
-                self.broadcast_chat(message)
 
     def broadcast_chat(self, chat):
-        encoded = chat.encode("utf-8")
-        packet = struct.pack("!4sH", b"chat", len(encoded)) + encoded
-
+        data = f"chat {chat}".encode()
         for client in connected_clients:
             stream_id = client._quic.get_next_available_stream_id()
-            client._quic.send_stream_data(stream_id, packet, end_stream=True)
+            client._quic.send_stream_data(stream_id, data, end_stream=True)
 
         for client in connected_clients:
             client.transmit()
