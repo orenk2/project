@@ -6,10 +6,11 @@ from aioquic.quic.configuration import QuicConfiguration
 from aioquic.quic.events import StreamDataReceived
 import time
 import tkinter as tk
+import struct
 #from pyglet.image import Animation
-import ast
+
 TITLE_FONT = ("Arial", 24, "bold")
-player_id = 1
+player_id: int
 
 def on_close():
     pass
@@ -101,7 +102,7 @@ class GameClient(QuicConnectionProtocol):
                     player_id = int(msg[2])
                 else:
                     tk.Label(root, text="username or password incorrect", fg="red").grid(row=5, column=2, columnspan=2)
-
+                return
             elif msg[0] == "signup":
                 confirmed = msg[1]
                 if confirmed == "True":
@@ -121,14 +122,14 @@ class GameClient(QuicConnectionProtocol):
                     result = tk.Label(root, text="username unavailable or password and confirmation do not match",
                                       fg="red")
                     result.grid(row=7, column=2, columnspan=2)
+                return
 
             elif msg[0] == "chat":
                 data = msg[1:]
                 joined = "".join(data)
-                self.chat_all = ast.literal_eval(joined)
-                print(self.chat_all)
+                print(joined)
                 print("ads")
-
+                return
             else:
                 # example server message: "10 20 left;15 30 right"
                 raw_players = event.data.decode().split(";")
@@ -137,34 +138,66 @@ class GameClient(QuicConnectionProtocol):
                 for p in raw_players:
                     if not p.strip():
                         continue
-                    id, x, y, direction = p.split()  # use a tuple of (x,y,direction) as value
-                    new_players_positions[p] = (int(id), float(x), float(y), direction)
+                    parts = p.split()
+                    if len(parts) != 4:
+                        continue
+                    pid, x, y, direction = p.split()  # use a tuple of (x,y,direction) as value
+                    pid = int(pid)
+                    x = int(x)
+                    y = int(y)
+                    direction = int(direction)  # <-- convert to int
+
+                    if direction == 1:
+                        direction = "up"
+                    elif direction == 2:
+                        direction = "left"
+                    elif direction == 3:
+                        direction = "down"
+                    else:
+                        direction = "right"
+                    new_players_positions[p] = (pid, x, y, direction)
                 # replace old players with the new snapshot
                 self.players_positions = new_players_positions
                 self.players = list(new_players_positions.keys())
+                return
 
     def send_coordinates(self, x, y, direction):
         stream_id = self._quic.get_next_available_stream_id()
-        msg = f"move {x} {y} {direction}".encode()
+        if direction == "up":
+            direction = 1
+        elif direction =="left":
+            direction = 2
+        elif direction =="down":
+            direction = 3
+        else:
+            direction = 4
+        # Pack x, y, direction as binarya
+        packed_data = struct.pack("!hhB", int(x), int(y), int(direction))  # 2 bytes x, 2 bytes y, 1 byte direction
+        # Prepend the ASCII "move " (5 bytes)
+        msg = b"move " + packed_data
         self._quic.send_stream_data(stream_id, msg, end_stream=True)
         self.transmit()
 
-    def send_login(self, username, password):
+    def send_login(self,username,password):
         stream_id = self._quic.get_next_available_stream_id()
-        msg = f"login {username} {password}".encode()
+        # concatenate the bytes directly, with a space separator for parsing
+        msg = b"login " + username.encode('utf-8') + b" " + password.encode('utf-8')
         self._quic.send_stream_data(stream_id, msg, end_stream=True)
         self.transmit()
 
     def send_signup(self, username, password, confirm_password):
         stream_id = self._quic.get_next_available_stream_id()
-        msg = f"signup {username} {password} {confirm_password}".encode()
+        msg = b"signup " + username.encode('utf-8') + b" " + password.encode('utf-8') + b" " + confirm_password.encode(
+            'utf-8')
         self._quic.send_stream_data(stream_id, msg, end_stream=True)
         self.transmit()
 
     def send_chat(self, chat):
+        print("SENDING CHAT:", chat)
         stream_id = self._quic.get_next_available_stream_id()
-        msg = f"chat {chat}".encode()
-        self._quic.send_stream_data(stream_id, msg, end_stream=True)
+        encoded = chat.encode("utf-8")
+        packet = struct.pack("!4sH", b"chat", len(encoded)) + encoded
+        self._quic.send_stream_data(stream_id, packet, end_stream=True)
         self.transmit()
 
     def get_players(self):
@@ -178,7 +211,7 @@ class GameView(arcade.View):
         self.player_list = arcade.SpriteList()
         self.guy_x = 1700
         self.guy_y = 2100
-        self.chat = []
+        self.chat = ""
         self.send_chat_msg = False
         self.guy_speed = 275
         self.directions = {"left": False, "right": False, "up": False, "down": False}
@@ -272,8 +305,7 @@ class GameView(arcade.View):
         if symbol in (arcade.key.DOWN, arcade.key.S):
             self.directions["down"] = True
         if symbol == arcade.key.C:
-            self.chat.append(input(""))
-            print(self.chat)
+            self.chat = input("")
             self.send_chat_msg = True
 
     def on_key_release(self, symbol: int, modifiers: int) -> None:
@@ -393,21 +425,19 @@ async def main():
 
             # --- NETWORKING & MOVEMENT LINE ---
             net_timer += dt
-            if net_timer >= 0.05:  # Send to server 20 times a second
+            moving = any(game_view.directions.values())  # use game_view, not self
+            if net_timer >= 0.05 and moving:  # send to server only if moving
                 direction = game_view.get_direction()
-
-                # Even if direction is "none", we send it so the server
-                # knows we stopped (this fixes the 'stuck walking' bug)
                 protocol.send_coordinates(
                     game_view.guy_sprite.center_x,
                     game_view.guy_sprite.center_y,
                     direction
                 )
                 net_timer = 0.0
-                if game_view.send_chat_msg:
-                    protocol.send_chat(game_view.chat)
-                    game_view.send_chat_msg = False
 
+            if game_view.send_chat_msg:
+                protocol.send_chat(game_view.chat)
+                game_view.send_chat_msg = False
 
             frame_time = time.perf_counter() - current_time
             sleep_time = target_dt - frame_time
