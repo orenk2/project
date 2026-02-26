@@ -14,11 +14,16 @@ from db.db import get_player_id # (username,password)
 from db.db import existing_user # (username)
 #import tkinter as tk
 import struct
-import ast
+#import ast
+import random
 
 connected_clients = set()
 clients_coordinates = {}
 connection = {}
+monsters = {1: (1850,2100,1,50), #mon_id : (x,y,dir,steps)
+            2: (1550,2100,2,50),
+            }
+monster_speed = 100
 
 
 class GameServer(QuicConnectionProtocol):
@@ -51,7 +56,7 @@ class GameServer(QuicConnectionProtocol):
             # --- LOGIN ---
             if data.startswith(b"login "):
                 # strip the "login " prefix
-                payload = data[6:]  # everythichang after b"login "
+                payload = data[6:]  # everything after b"login "
                 parts = payload.split(b" ", 1)  # split into username and password
                 if len(parts) < 2:
                     return
@@ -125,12 +130,51 @@ class GameServer(QuicConnectionProtocol):
         for client in connected_clients:
             client.transmit()
 
+    @staticmethod
+    def update_monsters_pos(dt):
+        for mid, (x,y,dir,steps) in list(monsters.items()):
+            if dir == 1: #up
+                y += monster_speed*dt
+            elif dir == 2: #left
+                x -= monster_speed*dt
+            elif dir == 3: #down
+                y -= monster_speed*dt
+            elif dir == 4: #right
+                x += monster_speed*dt
+
+            steps -= 1
+            if steps <= 0:
+                dir = random.randint(1,4)
+                steps = random.randint(30,60)
+
+            monsters[mid] = (x,y,dir,steps)
+
+
+    @staticmethod
+    def broadcast_monsters_positions():
+        data = "monst_pos ;" + ";".join(
+            f"{mid} {x} {y} {direction}"
+            for mid, (x, y, direction, steps) in monsters.items()
+        )
+        data = data.encode()
+
+        for client in connected_clients:
+            stream_id = client._quic.get_next_available_stream_id()
+            client._quic.send_stream_data(stream_id, data, end_stream=True)
+
+        for client in connected_clients:
+            client.transmit()
+
 async def main():
     async def tick_loop():
         while True:
-            await asyncio.sleep(0.05)
+            dt = 0.05
+            await asyncio.sleep(dt)
             if connected_clients:
-                next(iter(connected_clients)).broadcast_positions()
+                GameServer.update_monsters_pos(dt)
+                GameServer.broadcast_positions()
+                GameServer.broadcast_monsters_positions()
+
 
     print("Starting server")
 
