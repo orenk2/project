@@ -1,4 +1,3 @@
-#from unittest import skip
 import arcade
 import asyncio
 from aioquic.asyncio import connect, QuicConnectionProtocol
@@ -7,10 +6,75 @@ from aioquic.quic.events import StreamDataReceived
 import time
 import tkinter as tk
 import struct
-#from pyglet.image import Animation
 
 TITLE_FONT = ("Arial", 24, "bold")
 player_id: int
+inventory = {
+    0: None,
+    1: None,
+    2: None,
+    3: None,
+    4: None,
+}
+
+def add_item(item, protocol=None):
+    for i in range(5):
+        if inventory[i] is None:
+            inventory[i] = item
+            print(f"added {item} at slot {i}")
+            if protocol:
+                send_inventory_action(protocol, action=1, slot1=i, slot2_or_item=item)
+            return i
+    print("Inventory full!")
+    return False
+
+def remove_item(slot, protocol=None):
+    if 0 <= slot < 5 and inventory[slot] is not None:
+        print(f"removed {inventory[slot]} from slot {slot}")
+        inventory[slot] = None
+        if protocol:
+            send_inventory_action(protocol, action=2, slot1=slot)
+        return True
+    return False
+
+def replace_item(slot1, slot2, protocol=None):
+    if 0 <= slot1 < 5 and 0 <= slot2 < 5:
+        inventory[slot1], inventory[slot2] = inventory[slot2], inventory[slot1]
+        print(f"swapped slot {slot1} with slot {slot2}")
+        if protocol:
+            send_inventory_action(protocol, action=3, slot1=slot1, slot2_or_item=slot2)
+        return True
+    return False
+
+def print_inventory():
+    print("inventory is:")
+    for i in range(5):
+        if inventory[i] is not None:
+            print(f"in slot number {i} there is {inventory[i]}")
+        else:
+            print(f"slot number {i} is empty")
+
+
+def send_inventory_action(protocol, action, slot1, slot2_or_item=0):
+    """
+    Sends a compact inventory action to the server.
+
+    Parameters:
+    - protocol: the network protocol instance with a send_stream_data method
+    - action: int (1=add, 2=remove, 3=swap, 4=use)
+    - slot1: int, the slot number affected (0-4)
+    - slot2_or_item: int, item ID for add/use, or second slot for swap
+    """
+
+    # Pack into 1 byte action + 1 byte slot1 + 2 bytes item/slot2
+    # Format: !BBH -> ! = network byte order, B = unsigned char, H = unsigned short
+    packed_data = struct.pack("!BBH", action, slot1, slot2_or_item)
+
+    # Send via QUIC stream
+    stream_id = protocol._quic.get_next_available_stream_id()
+    protocol._quic.send_stream_data(stream_id, b"inv " + packed_data, end_stream=True)
+    protocol.transmit()
+
 
 def on_close():
     pass
@@ -171,7 +235,7 @@ class GameClient(QuicConnectionProtocol):
             direction = 3
         else:
             direction = 4
-        # Pack x, y, direction as binarya
+        # Pack x, y, direction as binary
         packed_data = struct.pack("!hhB", int(x), int(y), int(direction))  # 2 bytes x, 2 bytes y, 1 byte direction
         # Prepend the ASCII "move " (5 bytes)
         msg = b"move " + packed_data
@@ -438,6 +502,28 @@ async def main():
             if game_view.send_chat_msg:
                 protocol.send_chat(game_view.chat)
                 game_view.send_chat_msg = False
+
+            # add items
+            add_item("sword")
+            add_item("shield")
+            add_item("potion")
+            print_inventory()
+
+            # remove an item
+            remove_item(1)  # removes "shield"
+            print_inventory()
+
+            # replace items
+            replace_item(0, 2)  # swaps "sword" with whatever is in slot 2
+            print_inventory()
+
+            # try adding too many items
+            add_item("bow")
+            add_item("arrow")
+            add_item("helmet")  # should fail
+            print_inventory()
+
+
 
             frame_time = time.perf_counter() - current_time
             sleep_time = target_dt - frame_time
