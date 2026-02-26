@@ -1,4 +1,5 @@
-#from unittest import skip
+
+# from unittest import skip
 import arcade
 import asyncio
 from aioquic.asyncio import connect, QuicConnectionProtocol
@@ -7,27 +8,33 @@ from aioquic.quic.events import StreamDataReceived
 import time
 import tkinter as tk
 import struct
-#from pyglet.image import Animation
+
+# from pyglet.image import Animation
 
 TITLE_FONT = ("Arial", 24, "bold")
 player_id: int
 
+
 def on_close():
     pass
+
 
 def clear_window(window):
     for widget in window.winfo_children():
         widget.destroy()
 
+
 def to_game_pressed():
     root.quit()  # exits the UI loop
     root.destroy()
+
 
 def log_in_submit(self):
     # getting input from boxes
     username = username_box.get()
     password = password_box.get()
     self.send_login(username, password)
+
 
 def sign_up_submit(self):
     result = tk.Label(root)
@@ -37,6 +44,7 @@ def sign_up_submit(self):
     confirm_password = confirm_password_box.get()
     self.send_signup(username, password, confirm_password)
 
+
 def sign_up_screen(self):
     global username_box, password_box, confirm_password_box
     clear_window(root)
@@ -45,7 +53,7 @@ def sign_up_screen(self):
     tk.Label(root, text="SIGN UP", font=TITLE_FONT).grid(row=0, column=2, padx=50, pady=20)
     tk.Label(root, text="pick a Username:").grid(row=2, column=1, padx=10, pady=10)
     tk.Label(root, text="pick a password:").grid(row=4, column=1, padx=10, pady=10)
-    tk.Label(root, text="confirm password:").grid(row=6,column=1,padx=10,pady=10)
+    tk.Label(root, text="confirm password:").grid(row=6, column=1, padx=10, pady=10)
     username_box = tk.Entry(root)
     username_box.grid(row=2, column=2)
     password_box = tk.Entry(root)
@@ -56,6 +64,7 @@ def sign_up_screen(self):
     submit_button.grid(row=8, column=2, padx=15, pady=15)
     log_in_button = tk.Button(root, text="to log in", command=lambda: log_in_screen(self))
     log_in_button.grid(row=9, column=2, padx=30, pady=15)
+
 
 def log_in_screen(self):
     clear_window(root)
@@ -74,6 +83,7 @@ def log_in_screen(self):
     password_box.grid(row=4, column=2)
     submit_button = tk.Button(root, text="submit", command=lambda: log_in_submit(self))
     submit_button.grid(row=6, column=2, padx=15, pady=15)
+
 
 class GameClient(QuicConnectionProtocol):
     def __init__(self, *args, **kwargs):
@@ -165,9 +175,9 @@ class GameClient(QuicConnectionProtocol):
         stream_id = self._quic.get_next_available_stream_id()
         if direction == "up":
             direction = 1
-        elif direction =="left":
+        elif direction == "left":
             direction = 2
-        elif direction =="down":
+        elif direction == "down":
             direction = 3
         else:
             direction = 4
@@ -178,7 +188,7 @@ class GameClient(QuicConnectionProtocol):
         self._quic.send_stream_data(stream_id, msg, end_stream=True)
         self.transmit()
 
-    def send_login(self,username,password):
+    def send_login(self, username, password):
         stream_id = self._quic.get_next_available_stream_id()
         # concatenate the bytes directly, with a space separator for parsing
         msg = b"login " + username.encode('utf-8') + b" " + password.encode('utf-8')
@@ -203,17 +213,36 @@ class GameClient(QuicConnectionProtocol):
     def get_players(self):
         return self.players_positions
 
+
 class GameView(arcade.View):
     def __init__(self) -> None:
         super().__init__()
         self.other_players_positions = []
         self.other_sprites = {}
         self.player_list = arcade.SpriteList()
+
+        # WEAPON ADDITIONS
+        self.bullet_list = arcade.SpriteList()
+        self.gun_list = arcade.SpriteList()
+        self.gun_equipped = False
+
+
+        self.gun_textures = {
+            "up": arcade.load_texture("graphics/gun/gunUP.png"),
+            "down": arcade.load_texture("graphics/gun/gunDOWN.png"),
+            "left": arcade.load_texture("graphics/gun/gunLEFT.png"),
+            "right": arcade.load_texture("graphics/gun/gunRIGHT.png")
+        }
+
+        self.gun_sprite = arcade.Sprite(scale=0.3)
+        self.gun_sprite.texture = self.gun_textures["down"]
+        self.gun_list.append(self.gun_sprite)
+
         self.guy_x = 1700
         self.guy_y = 2100
         self.chat = ""
         self.send_chat_msg = False
-        self.guy_speed = 275
+        self.guy_speed = 5
         self.directions = {"left": False, "right": False, "up": False, "down": False}
         self.hit_box_base_color = (0, 0, 0, 255)
         self.hit_box_coll_color = (255, 0, 0, 255)
@@ -224,7 +253,7 @@ class GameView(arcade.View):
         texture_list = sheet1.get_texture_grid(size=(128, 128), columns=4, count=16)
 
         # Define how fast the walk cycle should be (0.1 seconds per frame)
-        fd = 0.35
+        fd = 0.5
 
         d_frames = [arcade.TextureKeyframe(texture_list[i], duration=int(fd * 1000)) for i in range(0, 4)]
         l_frames = [arcade.TextureKeyframe(texture_list[i], duration=int(fd * 1000)) for i in range(4, 8)]
@@ -258,7 +287,7 @@ class GameView(arcade.View):
 
         for key, (pid, x, y, direction) in self.other_players_positions.items():
             if pid == player_id:
-               continue  # skip yourself
+                continue  # skip yourself
             # --- PART 1: DETERMINING THE ANIMATION ---
             if direction == "left":
                 anim = self.lAnimation
@@ -292,6 +321,11 @@ class GameView(arcade.View):
             else:
                 sprite_info["sprite"].current_frame = 0
 
+        # WEAPON DRAWING
+        self.bullet_list.draw()
+        if self.gun_equipped:
+            self.gun_list.draw() # Changed to use SpriteList to avoid AttributeError
+
         # Draw all players including yourself
         self.player_list.draw()
 
@@ -307,6 +341,32 @@ class GameView(arcade.View):
         if symbol == arcade.key.C:
             self.chat = input("")
             self.send_chat_msg = True
+
+        # WEAPON KEYPRESS
+        if symbol == arcade.key.T:
+            self.gun_equipped = not self.gun_equipped
+        if symbol == arcade.key.SPACE and self.gun_equipped:
+            self.shoot_bullet()
+
+    def shoot_bullet(self):
+        bullet = arcade.Sprite("graphics/gun/bullet.png", scale=0.3)
+        # Use the gun's position instead of the player's position
+        bullet.position = self.gun_sprite.position
+
+        bullet_speed = 10
+        if self.last_direction == "up":
+            bullet.change_y = bullet_speed
+            bullet.angle = 90
+        elif self.last_direction == "down":
+            bullet.change_y = -bullet_speed
+            bullet.angle = -90
+        elif self.last_direction == "left":
+            bullet.change_x = -bullet_speed
+            bullet.angle = 180
+        elif self.last_direction == "right":
+            bullet.change_x = bullet_speed
+            bullet.angle = 0
+        self.bullet_list.append(bullet)
 
     def on_key_release(self, symbol: int, modifiers: int) -> None:
         if symbol in (arcade.key.LEFT, arcade.key.A):
@@ -330,18 +390,36 @@ class GameView(arcade.View):
         return "none"
 
     def on_update(self, delta_time: float) -> None:
+        self.guy_sprite.change_x = (self.directions['right'] - self.directions['left']) * self.guy_speed
+        self.guy_sprite.change_y = (self.directions['up'] - self.directions['down']) * self.guy_speed
+
+        # This lets the engine handle the walls:
         self.collision_ig.update()
 
-        # Movement logic
-        if self.directions['left']: self.guy_x -= self.guy_speed * delta_time
-        if self.directions['right']: self.guy_x += self.guy_speed * delta_time
-        if self.directions['up']: self.guy_y += self.guy_speed * delta_time
-        if self.directions['down']: self.guy_y -= self.guy_speed * delta_time
+        # This keeps your variables and camera synced to the "safe" position:
+        self.guy_x, self.guy_y = self.guy_sprite.position
 
         # Update player list animations
-        self.player_list.update_animation(delta_time)  # Ensure we are updating the animations
+        self.player_list.update_animation(delta_time)
 
-        self.guy_sprite.position = self.guy_x, self.guy_y
+        self.bullet_list.update()
+
+        if self.gun_equipped:
+            # Set the texture based on direction
+            self.gun_sprite.texture = self.gun_textures[self.last_direction]
+
+            if self.last_direction == "up":
+                # Lower placement, left hand side, barrel facing away (up)
+                self.gun_sprite.position = (self.guy_x + 40, self.guy_y - 10)
+            elif self.last_direction == "down":
+                # Handle toward player, barrel facing down
+                self.gun_sprite.position = (self.guy_x - 33, self.guy_y - 40)
+            elif self.last_direction == "left":
+                # Barrel facing away from player (left), handle toward body
+                self.gun_sprite.position = (self.guy_x - 35, self.guy_y - 16)
+            elif self.last_direction == "right":
+                # Barrel facing away from player (right), handle toward body
+                self.gun_sprite.position = (self.guy_x + 35, self.guy_y - 16)
 
         moving = any(self.directions.values())
 
@@ -361,16 +439,12 @@ class GameView(arcade.View):
                 new_animation = self.dAnimation
                 self.last_direction = "down"
 
-            # Check if we need to change to a new animation
             if new_animation and self.guy_sprite.animation != new_animation:
                 self.guy_sprite.animation = new_animation
 
-            # Advance the frame while moving
             self.guy_sprite.update_animation(delta_time)
         else:
-            # Idle logic: immediately set frame to idle
-            self.guy_sprite.current_frame = 0  # Reset frame to the idle state for the last direction
-            # Optional: Reset sprite animation based on your desired idle frame behavior
+            self.guy_sprite.current_frame = 0
             if self.last_direction == "left":
                 self.guy_sprite.animation = self.lAnimation
             elif self.last_direction == "right":
@@ -381,6 +455,7 @@ class GameView(arcade.View):
                 self.guy_sprite.animation = self.dAnimation
 
         self.camera.position = self.guy_x, self.guy_y
+
 
 async def main():
     config = QuicConfiguration(is_client=True)
@@ -445,6 +520,7 @@ async def main():
                 await asyncio.sleep(sleep_time)
             else:
                 await asyncio.sleep(0)
+
 
 if __name__ == "__main__":
     try:
