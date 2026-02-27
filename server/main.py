@@ -20,6 +20,7 @@ import random
 connected_clients = set()
 clients_coordinates = {}
 connection = {}
+speed_boost_end_times = {}
 monsters = {1: (1850,2100,1,50), #mon_id : (x,y,dir,steps)
             2: (1550,2100,2,50),
             }
@@ -96,16 +97,42 @@ class GameServer(QuicConnectionProtocol):
                     player_new_id = Add_player(username, password)
                     print("New player:", player_new_id)
 
+            # --- SKILLS ---
+            elif data.startswith(b"skill "):
+                p_id = connection.get(self)
+                if p_id is None: return
+
+                skill_name = data[6:].decode()  # חותך את המילה "skill "
+                if skill_name == "speed_boost":
+                    import time
+                    speed_boost_end_times[p_id] = time.time() + 4.5
+                    print(f"Player {p_id} speed boost authorized")
+                elif skill_name == "life_boost":
+                    print(f"Player {p_id} used Life Boost!")
+                elif skill_name == "shield":
+                    print(f"Player {p_id} activated Shield!")
+                return
+
             # --- MOVE ---
             elif data.startswith(b"move "):
-                payload = data[5:]  # everything after b"move "
-                # unpack 2 bytes x, 2 bytes y, 1 byte direction
+                payload = data[5:]
                 if len(payload) != 5:
-                    return  # invalid packet
+                    return
                 x, y, direction = struct.unpack("!HHB", payload)
-                # direction is already an int (1=up, 2=left, 3=down, 4=right)
-                clients_coordinates[connection[self]] = (x, y, direction)
-                # broadcast updated positions...
+                p_id = connection.get(self)
+                # אנטי צ'יט תנועת שחקן
+                if p_id in clients_coordinates:
+                    import math
+                    import time
+                    old_x, old_y, _ = clients_coordinates[p_id]
+                    distance = math.sqrt((x - old_x) ** 2 + (y - old_y) ** 2)
+                    # בדיקת בוסט פעיל (הגבולות שקבעת: 25 לנורמל, 65 לבוסט)
+                    is_boosted = p_id in speed_boost_end_times and time.time() < speed_boost_end_times[p_id]
+                    limit = 65 if is_boosted else 25
+                    if distance > limit:
+                        print(f"Anti-Cheat: Player {p_id} rejected! Dist: {distance:.2f}px")
+                        return  # מתעלם מהתנועה הלא חוקית
+                clients_coordinates[p_id] = (x, y, direction)
 
     def broadcast_chat(self, chat):
         data = f"chat {chat}".encode()
