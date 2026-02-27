@@ -18,6 +18,7 @@ import ast
 connected_clients = set()
 clients_coordinates = {}
 connection = {}
+speed_boost_end_times = {}
 
 class GameServer(QuicConnectionProtocol):
     def connection_made(self, transport):
@@ -72,16 +73,43 @@ class GameServer(QuicConnectionProtocol):
                 if confirmed:
                     player_new_id = Add_player(username, password)
                     print("New player:", player_new_id)
+
             elif msg[0] == "move":
-                if len(msg) < 3:
-                    return  # ignore incomplete packet
-
-                x, y = float(msg[1]), float(msg[2])
+                if len(msg) < 4: return
+                new_x, new_y = float(msg[1]), float(msg[2])
                 direction = str(msg[3])
+                p_id = connection[self]
 
-                # change_player_place(id,x,y)
-                clients_coordinates[connection[self]] = (x, y, direction)
-                # broadcast updated positions
+                if p_id in clients_coordinates:
+                    import math
+                    import time
+                    old_x, old_y, _ = clients_coordinates[p_id]
+                    #  חישוב המרחק שהשחקן עבר בעזרת פיתגורס
+                    distance = math.sqrt((new_x - old_x) ** 2 + (new_y - old_y) ** 2)
+                    is_boosted = p_id in speed_boost_end_times and time.time() < speed_boost_end_times[p_id]
+                    limit = 65 if is_boosted else 25
+                    if distance > limit:
+                        # אם השחקן זז מהר מדי בלי בוסט השרת חוסם את התנועה
+                        print(f"Anti-Cheat: Player {p_id} moved too fast! ({distance:.2f}px)")
+                        return
+
+                clients_coordinates[p_id] = (new_x, new_y, direction)
+
+
+            elif msg[0] == "skill":
+                p_id = connection.get(self)
+                if p_id is None: return
+                skill_name = msg[1]
+                if skill_name == "speed_boost":
+                    import time
+                    speed_boost_end_times[p_id] = time.time() + 4.5
+                    print(f"Player {p_id} speed boost authorized")
+                elif skill_name == "life_boost":
+                    print(f"Player {p_id} used Life Boost!")
+                elif skill_name == "shield":
+                    print(f"Player {p_id} activated Shield!")
+
+
             elif msg[0] == "chat":
                 data = msg[1:]
                 joined = "".join(data)
