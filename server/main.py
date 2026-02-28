@@ -1,4 +1,5 @@
 import asyncio
+import time
 from aioquic.asyncio import serve
 from aioquic.asyncio.protocol import QuicConnectionProtocol
 from aioquic.quic.configuration import QuicConfiguration
@@ -21,6 +22,12 @@ connected_clients = set()
 clients_coordinates = {}
 connection = {}
 speed_boost_end_times = {}
+skill_cooldowns = {}
+COOLDOWN_TIMES = {
+    "speed_boost": 10.0,  # אפשר להשתמש בבוסט מהירות פעם ב-10 שניות
+    "life_boost": 15.0,   # חיים פעם ב-15 שניות
+    "shield": 12.0        # מגן פעם ב-12 שניות
+}
 monsters = {1: (1850,2100,1,50), #mon_id : (x,y,dir,steps)
             2: (1550,2100,2,50),
             }
@@ -97,23 +104,38 @@ class GameServer(QuicConnectionProtocol):
                     player_new_id = Add_player(username, password)
                     print("New player:", player_new_id)
 
-            # --- SKILLS ---
             elif data.startswith(b"skill "):
                 p_id = connection.get(self)
                 if p_id is None: return
 
-                skill_name = data[6:].decode()  # חותך את המילה "skill "
+                skill_name = data[6:].decode()
+                current_time = time.time()
+
+                # אתחול נתוני הקול דאון לשחקן חדש אם הם לא קיימים
+                if p_id not in skill_cooldowns:
+                    skill_cooldowns[p_id] = {"speed_boost": 0, "life_boost": 0, "shield": 0}
+
+                # בדיקה האם הסקיל בקולדאון
+                last_use = skill_cooldowns[p_id].get(skill_name, 0)
+                cooldown_needed = COOLDOWN_TIMES.get(skill_name, 0)
+
+                if current_time - last_use < cooldown_needed:
+                    remaining = int(cooldown_needed - (current_time - last_use))
+                    print(f"Player {p_id}: Skill {skill_name} is on cooldown! ({remaining}s left)")
+                    return
+
+                skill_cooldowns[p_id][skill_name] = current_time
+
                 if skill_name == "speed_boost":
-                    import time
-                    speed_boost_end_times[p_id] = time.time() + 4.5
-                    print(f"Player {p_id} speed boost authorized")
+                    speed_boost_end_times[p_id] = current_time + 4.5
+                    print(f"Player {p_id} used Speed Boost (Next use in {COOLDOWN_TIMES['speed_boost']}s)")
                 elif skill_name == "life_boost":
-                    print(f"Player {p_id} used Life Boost!")
+                    print(f"Player {p_id} used Life Boost! (Next use in {COOLDOWN_TIMES['life_boost']}s)")
                 elif skill_name == "shield":
-                    print(f"Player {p_id} activated Shield!")
+                    print(f"Player {p_id} activated Shield! (Next use in {COOLDOWN_TIMES['shield']}s)")
                 return
 
-            # --- MOVE ---
+
             elif data.startswith(b"move "):
                 payload = data[5:]
                 if len(payload) != 5:
@@ -123,7 +145,7 @@ class GameServer(QuicConnectionProtocol):
                 # אנטי צ'יט תנועת שחקן
                 if p_id in clients_coordinates:
                     import math
-                    import time
+                    #import time
                     old_x, old_y, _ = clients_coordinates[p_id]
                     distance = math.sqrt((x - old_x) ** 2 + (y - old_y) ** 2)
                     # בדיקת בוסט פעיל (הגבולות שקבעת: 25 לנורמל, 65 לבוסט)
