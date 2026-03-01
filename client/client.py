@@ -248,24 +248,6 @@ class GameView(arcade.View):
         self.chat = ""
         self.send_chat_msg = False
         self.guy_speed = 275
-        self.guy_hp = 100  # יש 100 חיים בתחילת המשחק
-        self.max_hp = 100
-        self.speed_boost_timer = 0
-        self.is_speed_boosted = False # האם הסקיל מופעל
-        self.shield_active = False
-        self.shield_timer = 0.0
-        # הזמן עד לקולדאון
-        self.cooldowns = {
-            "speed_boost": 0.0,
-            "life_boost": 0.0,
-            "shield": 0.0
-        }
-        # הגדרת זמני הקולדאון
-        self.COOLDOWN_MAX = {
-            "speed_boost": 10.0,
-            "life_boost": 15.0,
-            "shield": 12.0
-        }
         self.directions = {"left": False, "right": False, "up": False, "down": False}
         self.hit_box_base_color = (0, 0, 0, 255)
         self.hit_box_coll_color = (255, 0, 0, 255)
@@ -351,19 +333,6 @@ class GameView(arcade.View):
         # Draw all players including yourself
         self.player_list.draw()
 
-        if self.shield_active:
-            arcade.draw_circle_outline(self.guy_x, self.guy_y, 75, arcade.color.CYAN, 3)
-            arcade.draw_circle_filled(self.guy_x, self.guy_y, 75, (0, 255, 255, 60))
-
-        arcade.draw_text(
-            f"HP: {self.guy_hp}",
-            self.guy_x,
-            self.guy_y + 60,  # 60 פיקסלים מעל הראש
-            arcade.color.RED,
-            font_size=12,
-            anchor_x="center"
-        )
-
     def on_key_press(self, symbol: int, modifiers: int) -> None:
         if symbol in (arcade.key.LEFT, arcade.key.A):
             self.directions["left"] = True
@@ -376,39 +345,6 @@ class GameView(arcade.View):
         if symbol == arcade.key.C:
             self.chat = input("")
             self.send_chat_msg = True
-
-        if symbol == arcade.key.KEY_1:
-            # האם הסקיל לא בקול דאון
-            if self.cooldowns["life_boost"] <= 0:
-                self.guy_hp = min(100, self.guy_hp + 20)
-                print(f"Used Life Boost! HP: {self.guy_hp}")
-                # הפעלת הקולדאון
-                self.cooldowns["life_boost"] = self.COOLDOWN_MAX["life_boost"]
-                if hasattr(self.window, 'protocol') and self.window.protocol:
-                    self.window.protocol.send_skill("life_boost")
-
-        if symbol == arcade.key.KEY_2:
-            # האם בקולדאון ופעיל
-            if not self.is_speed_boosted and self.cooldowns["speed_boost"] <= 0:
-                self.guy_speed = 650
-                self.speed_boost_timer = 4.0
-                self.is_speed_boosted = True
-                # הפעלת הקולדאון
-                self.cooldowns["speed_boost"] = self.COOLDOWN_MAX["speed_boost"]
-                print("Speed Boost is on")
-                if hasattr(self.window, 'protocol') and self.window.protocol:
-                    self.window.protocol.send_skill("speed_boost")
-
-        if symbol == arcade.key.KEY_3:
-            # האם בקולדאון
-            if not self.shield_active and self.cooldowns["shield"] <= 0:
-                self.shield_active = True
-                self.shield_timer = 7.0
-                # הפעלת הקולדאון
-                self.cooldowns["shield"] = self.COOLDOWN_MAX["shield"]
-                print("Shield Activated!")
-                if hasattr(self.window, 'protocol') and self.window.protocol:
-                    self.window.protocol.send_skill("shield")
 
     def on_key_release(self, symbol: int, modifiers: int) -> None:
         if symbol in (arcade.key.LEFT, arcade.key.A):
@@ -522,25 +458,6 @@ class GameView(arcade.View):
 
         self.camera.position = self.guy_x, self.guy_y
 
-        if self.shield_active:
-            self.shield_timer -= delta_time
-            if self.shield_timer <= 0:
-                self.shield_active = False
-                print("Shield is over.")
-
-        if self.speed_boost_timer > 0:
-            self.speed_boost_timer -= delta_time
-            if self.speed_boost_timer <= 0:
-                self.guy_speed = 275  # מחזירים למהירות המקורית
-                self.is_speed_boosted = False
-                print("Speed Boost ended.")
-
-        for skill in self.cooldowns:
-            if self.cooldowns[skill] > 0:
-                self.cooldowns[skill] -= delta_time
-                if self.cooldowns[skill] < 0:
-                    self.cooldowns[skill] = 0
-
 async def main():
     config = QuicConfiguration(is_client=True)
     config.verify_mode = False
@@ -559,7 +476,7 @@ async def main():
                 await asyncio.sleep(0.01)
         except tk.TclError:
             pass
-        window = arcade.Window(title="tamar hamalca", fullscreen=False)
+        window = arcade.Window(title="hapoel zona", fullscreen=False)
         game_view = GameView(protocol)
         window.show_view(game_view)
         last_time = time.perf_counter()
