@@ -136,24 +136,26 @@ class GameServer(QuicConnectionProtocol):
                 return
 
 
+
             elif data.startswith(b"move "):
                 payload = data[5:]
-                if len(payload) != 5:
-                    return
+                if len(payload) != 5: return
                 x, y, direction = struct.unpack("!HHB", payload)
                 p_id = connection.get(self)
-                # אנטי צ'יט תנועת שחקן
+
+                if p_id is None: return
                 if p_id in clients_coordinates:
                     import math
-                    #import time
                     old_x, old_y, _ = clients_coordinates[p_id]
+                    # חישוב המרחק
                     distance = math.sqrt((x - old_x) ** 2 + (y - old_y) ** 2)
-                    # בדיקת בוסט פעיל (הגבולות שקבעת: 25 לנורמל, 65 לבוסט)
                     is_boosted = p_id in speed_boost_end_times and time.time() < speed_boost_end_times[p_id]
-                    limit = 65 if is_boosted else 25
+                    # 70 לנורמל, 180 לבוסט - זה ימנע דחיות שווא
+                    limit = 180 if is_boosted else 70
                     if distance > limit:
-                        print(f"Anti-Cheat: Player {p_id} rejected! Dist: {distance:.2f}px")
-                        return  # מתעלם מהתנועה הלא חוקית
+                        print(f"Anti-Cheat: Player {p_id} jumped! Dist: {distance:.2f}px. Ignoring move.")
+                        return
+
                 clients_coordinates[p_id] = (x, y, direction)
 
     def broadcast_chat(self, chat):
