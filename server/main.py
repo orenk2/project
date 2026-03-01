@@ -46,14 +46,12 @@ class Player:
         for i in range(5):
             if self.inventory[i] is None:
                 self.inventory[i] = item
-                print(f"added {item} at slot {i}")
                 return i
         return False
 
     def remove_item(self, slt_num):
         if 0 <= slt_num < 5:
             self.inventory[slt_num] = None
-            print(f"removed item at {slt_num}")
             return True
         return False
 
@@ -64,17 +62,11 @@ class Player:
             old_item = self.inventory[new_slt]
             self.inventory[new_slt] = self.inventory[slt_num]
             self.inventory[slt_num] = old_item
-            print(f"replaced {self.inventory[new_slt]} at {slt_num} to {new_slt}")
             return True
         return False
 
     def print_inventory(self):
-        print("inventory is:")
-        for i in range(5):
-            if self.inventory[i] is not None:
-                print(self.inventory[i])
-            else:
-                print("None")
+        print("inventory is:", self.inventory, flush=True)
 
 
 class GameServer(QuicConnectionProtocol):
@@ -159,17 +151,19 @@ class GameServer(QuicConnectionProtocol):
                     p.x = x
                     p.y = y
                     p.direction = direction
-            elif not data.startswith(b"inv "):
+
+            # --- inventory ---
+            elif data.startswith(b"inv "):
                 self.handle_inventory_message(data[4:])
                 # broadcast updated positions...
 
 
     def handle_inventory_message(self,data) -> None:
+        if len(data) != 4:
+            return
         action, slot1, slot2_or_item = struct.unpack("!BBH", data)
-
         player = players.get(self)
         if not player:
-            print("Unknown player connection")
             return
 
         # --- Handle actions ---
@@ -182,12 +176,6 @@ class GameServer(QuicConnectionProtocol):
         elif action == 3:  # Swap slots
             player.replace_item(slot1, slot2_or_item)
 
-
-        else:
-            print(f"Unknown inventory action {action}")
-
-        # Optional: print inventory for debugging
-        player.print_inventory()
 
     @staticmethod
     def broadcast_chat(chat):

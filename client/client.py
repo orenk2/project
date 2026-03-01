@@ -1,6 +1,6 @@
 import arcade
 import asyncio
-from aioquic.asyncio import connect, QuicConnectionProtocol
+from aioquic.asyncio import connect, QuicConnectionProtocol, protocol
 from aioquic.quic.configuration import QuicConfiguration
 from aioquic.quic.events import StreamDataReceived
 import time
@@ -17,35 +17,6 @@ inventory = {
     4: None,
 }
 
-def add_item(item, protocol=None):
-    for i in range(5):
-        if inventory[i] is None:
-            inventory[i] = item
-            print(f"added {item} at slot {i}")
-            if protocol:
-                send_inventory_action(protocol, action=1, slot1=i, slot2_or_item=item)
-            return i
-    print("Inventory full!")
-    return False
-
-def remove_item(slot, protocol=None):
-    if 0 <= slot < 5 and inventory[slot] is not None:
-        print(f"removed {inventory[slot]} from slot {slot}")
-        inventory[slot] = None
-        if protocol:
-            send_inventory_action(protocol, action=2, slot1=slot)
-        return True
-    return False
-
-def replace_item(slot1, slot2, protocol=None):
-    if 0 <= slot1 < 5 and 0 <= slot2 < 5:
-        inventory[slot1], inventory[slot2] = inventory[slot2], inventory[slot1]
-        print(f"swapped slot {slot1} with slot {slot2}")
-        if protocol:
-            send_inventory_action(protocol, action=3, slot1=slot1, slot2_or_item=slot2)
-        return True
-    return False
-
 def print_inventory():
     print("inventory is:")
     for i in range(5):
@@ -53,28 +24,6 @@ def print_inventory():
             print(f"in slot number {i} there is {inventory[i]}")
         else:
             print(f"slot number {i} is empty")
-
-
-def send_inventory_action(protocol, action, slot1, slot2_or_item=0):
-    """
-    Sends a compact inventory action to the server.
-
-    Parameters:
-    - protocol: the network protocol instance with a send_stream_data method
-    - action: int (1=add, 2=remove, 3=swap, 4=use)
-    - slot1: int, the slot number affected (0-4)
-    - slot2_or_item: int, item ID for add/use, or second slot for swap
-    """
-
-    # Pack into 1 byte action + 1 byte slot1 + 2 bytes item/slot2
-    # Format: !BBH -> ! = network byte order, B = unsigned char, H = unsigned short
-    packed_data = struct.pack("!BBH", action, slot1, slot2_or_item)
-
-    # Send via QUIC stream
-    stream_id = protocol._quic.get_next_available_stream_id()
-    protocol._quic.send_stream_data(stream_id, b"inv " + packed_data, end_stream=True)
-    protocol.transmit()
-
 
 def on_close():
     pass
@@ -267,9 +216,39 @@ class GameClient(QuicConnectionProtocol):
     def get_players(self):
         return self.players_positions
 
+    def send_inventory_action(self, action, slot1, slot2_or_item=0):
+        """
+        Sends a compact inventory action to the server.
+
+        Parameters:
+        - protocol: the network protocol instance with a send_stream_data method
+        - action: int (1=add, 2=remove, 3=swap, 4=use)
+        - slot1: int, the slot number affected (0-4)
+        - slot2_or_item: int, item ID for add/use, or second slot for swap
+        """
+
+        # Pack into 1 byte action + 1 byte slot1 + 2 bytes item/slot2
+        # Format: !BBH -> ! = network byte order, B = unsigned char, H = unsigned short
+        msg = b"inv " + struct.pack("!BBH", action, slot1, slot2_or_item)
+
+        # Send via QUIC stream
+        stream_id = self._quic.get_next_available_stream_id()
+        self._quic.send_stream_data(stream_id, msg, end_stream=True)
+        self.transmit()
+
 class GameView(arcade.View):
-    def __init__(self) -> None:
+    ITEM_IDS = {
+        "sword": 1,
+        "shield": 2,
+        "potion": 3,
+        "bow": 4,
+        "arrow": 5,
+        "helmet": 6,
+    }
+
+    def __init__(self, protocol) -> None:
         super().__init__()
+        self.protocol = protocol
         self.other_players_positions = []
         self.other_sprites = {}
         self.player_list = arcade.SpriteList()
@@ -446,6 +425,29 @@ class GameView(arcade.View):
 
         self.camera.position = self.guy_x, self.guy_y
 
+    def add_item(self, item):
+        for i in range(5):
+            if inventory[i] is None:
+                inventory[i] = item
+                self.protocol.send_inventory_action(1, i, GameView.ITEM_IDS[item])
+                return i
+        return False
+
+    def remove_item(self, slot):
+        if 0 <= slot < 5 and inventory[slot] is not None:
+            inventory[slot] = None
+            self.protocol.send_inventory_action(2, slot)
+            return True
+        return False
+
+    def replace_item(self, slot1, slot2):
+        if 0 <= slot1 < 5 and 0 <= slot2 < 5:
+            inventory[slot1], inventory[slot2] = inventory[slot2], inventory[slot1]
+            self.protocol.send_inventory_action(action=3, slot1=slot1, slot2_or_item=slot2)
+            return True
+        return False
+
+
 async def main():
     config = QuicConfiguration(is_client=True)
     config.verify_mode = False
@@ -465,7 +467,7 @@ async def main():
         except tk.TclError:
             pass
             window = arcade.Window(title="hapoel zona", fullscreen=False)
-            game_view = GameView()
+            game_view = GameView(protocol)
             window.show_view(game_view)
             last_time = time.perf_counter()
             net_timer = 0.0
@@ -502,27 +504,6 @@ async def main():
             if game_view.send_chat_msg:
                 protocol.send_chat(game_view.chat)
                 game_view.send_chat_msg = False
-
-            # add items
-            add_item("sword")
-            add_item("shield")
-            add_item("potion")
-            print_inventory()
-
-            # remove an item
-            remove_item(1)  # removes "shield"
-            print_inventory()
-
-            # replace items
-            replace_item(0, 2)  # swaps "sword" with whatever is in slot 2
-            print_inventory()
-
-            # try adding too many items
-            add_item("bow")
-            add_item("arrow")
-            add_item("helmet")  # should fail
-            print_inventory()
-
 
 
             frame_time = time.perf_counter() - current_time
