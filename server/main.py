@@ -15,7 +15,6 @@ import math
 
 connected_clients = set()
 
-
 class Players:
     def __init__(self):
         self._players = {}

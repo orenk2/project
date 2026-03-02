@@ -9,6 +9,7 @@ import struct
 
 TITLE_FONT = ("Arial", 24, "bold")
 player_id: int
+
 inventory = {
     0: None,
     1: None,
@@ -605,7 +606,6 @@ class GameView(arcade.View):
             self.protocol.send_inventory_action(action=3, slot1=slot1, slot2_or_item=slot2)
             return True
         return False
-
 
 async def main():
     config = QuicConfiguration(is_client=True)
