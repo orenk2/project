@@ -1,4 +1,3 @@
-#from unittest import skip
 import arcade
 import asyncio
 from aioquic.asyncio import connect, QuicConnectionProtocol
@@ -7,10 +6,24 @@ from aioquic.quic.events import StreamDataReceived
 import time
 import tkinter as tk
 import struct
-#from pyglet.image import Animation
 
 TITLE_FONT = ("Arial", 24, "bold")
 player_id: int
+inventory = {
+    0: None,
+    1: None,
+    2: None,
+    3: None,
+    4: None,
+}
+
+def print_inventory():
+    print("inventory is:")
+    for i in range(5):
+        if inventory[i] is not None:
+            print(f"in slot number {i} there is {inventory[i]}")
+        else:
+            print(f"slot number {i} is empty")
 
 def on_close():
     pass
@@ -202,7 +215,7 @@ class GameClient(QuicConnectionProtocol):
         else:
             direction = 4
         # Pack x, y, direction as binary
-        packed_data = struct.pack("!HHB", int(x), int(y), int(direction))  # 2 bytes x, 2 bytes y, 1 byte direction
+        packed_data = struct.pack("!hhB", int(x), int(y), int(direction))  # 2 bytes x, 2 bytes y, 1 byte direction
         # Prepend the ASCII "move " (5 bytes)
         msg = b"move " + packed_data
         self._quic.send_stream_data(stream_id, msg, end_stream=True)
@@ -236,11 +249,40 @@ class GameClient(QuicConnectionProtocol):
     def get_monsters(self):
         return self.monsters_pos
 
+    def send_inventory_action(self, action, slot1, slot2_or_item=0):
+        """
+        Sends a compact inventory action to the server.
+
+        Parameters:
+        - protocol: the network protocol instance with a send_stream_data method
+        - action: int (1=add, 2=remove, 3=swap, 4=use)
+        - slot1: int, the slot number affected (0-4)
+        - slot2_or_item: int, item ID for add/use, or second slot for swap
+        """
+
+        # Pack into 1 byte action + 1 byte slot1 + 2 bytes item/slot2
+        # Format: !BBH -> ! = network byte order, B = unsigned char, H = unsigned short
+        msg = b"inv " + struct.pack("!BBH", action, slot1, slot2_or_item)
+
+        # Send via QUIC stream
+        stream_id = self._quic.get_next_available_stream_id()
+        self._quic.send_stream_data(stream_id, msg, end_stream=True)
+        self.transmit()
+
 class GameView(arcade.View):
-    def __init__(self,protocol) -> None:
+    ITEM_IDS = {
+        "sword": 1,
+        "shield": 2,
+        "potion": 3,
+        "bow": 4,
+        "arrow": 5,
+        "helmet": 6,
+    }
+
+    def __init__(self, protocol) -> None:
         super().__init__()
         self.protocol = protocol
-        self.other_players_positions = {}
+        self.other_players_positions = []
         self.other_sprites = {}
         self.player_list = arcade.SpriteList()
         self.guy_x = 1700
@@ -458,6 +500,29 @@ class GameView(arcade.View):
 
         self.camera.position = self.guy_x, self.guy_y
 
+    def add_item(self, item):
+        for i in range(5):
+            if inventory[i] is None:
+                inventory[i] = item
+                self.protocol.send_inventory_action(1, i, GameView.ITEM_IDS[item])
+                return i
+        return False
+
+    def remove_item(self, slot):
+        if 0 <= slot < 5 and inventory[slot] is not None:
+            inventory[slot] = None
+            self.protocol.send_inventory_action(2, slot)
+            return True
+        return False
+
+    def replace_item(self, slot1, slot2):
+        if 0 <= slot1 < 5 and 0 <= slot2 < 5:
+            inventory[slot1], inventory[slot2] = inventory[slot2], inventory[slot1]
+            self.protocol.send_inventory_action(action=3, slot1=slot1, slot2_or_item=slot2)
+            return True
+        return False
+
+
 async def main():
     config = QuicConfiguration(is_client=True)
     config.verify_mode = False
@@ -476,11 +541,11 @@ async def main():
                 await asyncio.sleep(0.01)
         except tk.TclError:
             pass
-        window = arcade.Window(title="hapoel zona", fullscreen=False)
-        game_view = GameView(protocol)
-        window.show_view(game_view)
-        last_time = time.perf_counter()
-        net_timer = 0.0
+            window = arcade.Window(title="hapoel zona", fullscreen=False)
+            game_view = GameView(protocol)
+            window.show_view(game_view)
+            last_time = time.perf_counter()
+            net_timer = 0.0
 
         while not window.has_exit:
             target_dt = 1 / 60
@@ -514,6 +579,7 @@ async def main():
             if game_view.send_chat_msg:
                 protocol.send_chat(game_view.chat)
                 game_view.send_chat_msg = False
+
 
             frame_time = time.perf_counter() - current_time
             sleep_time = target_dt - frame_time
