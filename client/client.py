@@ -1,6 +1,6 @@
 import arcade
 import asyncio
-from aioquic.asyncio import connect, QuicConnectionProtocol, protocol
+from aioquic.asyncio import connect, QuicConnectionProtocol
 from aioquic.quic.configuration import QuicConfiguration
 from aioquic.quic.events import StreamDataReceived
 import time
@@ -93,6 +93,7 @@ class GameClient(QuicConnectionProtocol):
         super().__init__(*args, **kwargs)
         self.players_positions = {}
         self.players = []
+        self.monsters_pos = {}
         self.chat_all = None
 
     def quic_event_received(self, event):
@@ -116,6 +117,7 @@ class GameClient(QuicConnectionProtocol):
                 else:
                     tk.Label(root, text="username or password incorrect", fg="red").grid(row=5, column=2, columnspan=2)
                 return
+
             elif msg[0] == "signup":
                 confirmed = msg[1]
                 if confirmed == "True":
@@ -143,6 +145,34 @@ class GameClient(QuicConnectionProtocol):
                 print(joined)
                 print("ads")
                 return
+
+            elif msg[0] == "monst_pos":
+                monsters = event.data.decode().split(";")
+                monsters.pop(0)# gets monst_pos out
+                new_monsters_pos = {}
+                for mon in monsters:
+                    if not mon.strip():
+                        continue
+                    parts = mon.split()
+                    if len(parts) != 4:
+                        continue
+                    mid = int(parts[0])
+                    x = float(parts[1])
+                    y = float(parts[2])
+                    direction = int(parts[3])
+
+                    if direction == 1:
+                        direction = "up"
+                    elif direction == 2:
+                        direction = "left"
+                    elif direction == 3:
+                        direction = "down"
+                    else:
+                        direction = "right"
+                    new_monsters_pos[mid] = (x, y, direction)
+                self.monsters_pos = new_monsters_pos
+                return
+
             else:
                 # example server message: "10 20 left;15 30 right"
                 raw_players = event.data.decode().split(";")
@@ -216,6 +246,9 @@ class GameClient(QuicConnectionProtocol):
     def get_players(self):
         return self.players_positions
 
+    def get_monsters(self):
+        return self.monsters_pos
+
     def send_inventory_action(self, action, slot1, slot2_or_item=0):
         """
         Sends a compact inventory action to the server.
@@ -262,6 +295,9 @@ class GameView(arcade.View):
         self.hit_box_coll_color = (255, 0, 0, 255)
         self.colliding = False
         self.collides_withplayer: arcade.Sprite | None = None
+        self.monsters_list = arcade.SpriteList()
+        self.monster_sprites = {}  # mid -> sprite
+        self.monsters_pos = {}
 
         sheet1 = arcade.load_spritesheet("graphics/guysheet1.png")
         texture_list = sheet1.get_texture_grid(size=(128, 128), columns=4, count=16)
@@ -335,6 +371,7 @@ class GameView(arcade.View):
             else:
                 sprite_info["sprite"].current_frame = 0
 
+        self.monsters_list.draw()  # <-- monsters
         # Draw all players including yourself
         self.player_list.draw()
 
@@ -361,6 +398,16 @@ class GameView(arcade.View):
         if symbol in (arcade.key.DOWN, arcade.key.S):
             self.directions["down"] = False
 
+    def anim_from_dir(self, direction):
+        if direction == "left":
+            return self.lAnimation
+        elif direction == "right":
+            return self.rAnimation
+        elif direction == "up":
+            return self.uAnimation
+        else:
+            return self.dAnimation
+
     def get_direction(self):
         if self.directions["left"]:
             return "left"
@@ -373,6 +420,34 @@ class GameView(arcade.View):
         return "none"
 
     def on_update(self, delta_time: float) -> None:
+        self.monsters_pos = self.protocol.get_monsters()
+        # --- SYNC MONSTER SPRITES ---
+        current_ids = set(self.monsters_pos.keys())
+        existing_ids = set(self.monster_sprites.keys())
+
+        # Remove monsters that disappeared
+        for mid in (existing_ids - current_ids):
+            sprite = self.monster_sprites.pop(mid)
+            sprite.remove_from_sprite_lists()
+
+        # Add/update monsters
+        for mid, (x, y, direction) in self.monsters_pos.items():
+            if mid not in self.monster_sprites:
+                anim = self.anim_from_dir(direction)
+                sprite = arcade.TextureAnimationSprite(animation=anim, scale=1)
+                sprite.position = x, y
+                self.monster_sprites[mid] = sprite
+                self.monsters_list.append(sprite)
+            else:
+                sprite = self.monster_sprites[mid]
+                anim = self.anim_from_dir(direction)
+                if sprite.animation != anim:
+                    sprite.animation = anim
+                sprite.position = x, y
+
+        # keep animations advancing
+        self.monsters_list.update_animation(delta_time)
+
         self.collision_ig.update()
 
         # Movement logic
