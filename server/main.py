@@ -1,4 +1,6 @@
 import asyncio
+import traceback
+
 from aioquic.asyncio import serve
 from aioquic.asyncio.protocol import QuicConnectionProtocol
 from aioquic.quic.configuration import QuicConfiguration
@@ -15,15 +17,14 @@ from db.db import existing_user # (username)
 #import tkinter as tk
 import struct
 #import ast
-import random
+import math
 
 connected_clients = set()
 clients_coordinates = {}
 connection = {}
-monsters = {1: (1850,2100,1,50), #mon_id : (x,y,dir,steps)
-            2: (1550,2100,2,50),
+monsters = {1: (1850,2100,5,225), #mon_id : (x,y,dir,speed)
+            2: (1550,2000,5,175),
             }
-monster_speed = 100
 
 
 class GameServer(QuicConnectionProtocol):
@@ -131,30 +132,45 @@ class GameServer(QuicConnectionProtocol):
             client.transmit()
 
     @staticmethod
-    def update_monsters_pos(dt):
-        for mid, (x,y,dir,steps) in list(monsters.items()):
-            if dir == 1: #up
-                y += monster_speed*dt
-            elif dir == 2: #left
-                x -= monster_speed*dt
-            elif dir == 3: #down
-                y -= monster_speed*dt
-            elif dir == 4: #right
-                x += monster_speed*dt
+    def update_monsters_pos(dt,):
+        if not clients_coordinates:
+            return
+        for mid, (xm, ym, dirm,speed) in list(monsters.items()):
+            closest_p = (0,-1,0,0)# id,distance,dx,dy
+            for cid, (xc,yc,dirc) in list(clients_coordinates.items()):
+                dx = xc - xm
+                dy = yc - ym
+                distance = math.hypot(dx,dy)#calculates the distance from the monster
+                if closest_p[1] == -1 or closest_p[1]> distance:
+                    closest_p = (cid,distance,dx,dy)
+            print(closest_p)
+            cid,distance,dx,dy = closest_p
+            if dx == dy and dx == 0:
+                dirm = 3
 
-            steps -= 1
-            if steps <= 0:
-                dir = random.randint(1,4)
-                steps = random.randint(30,60)
-
-            monsters[mid] = (x,y,dir,steps)
-
+            elif abs(dx)>=abs(dy):
+                if dx>0:
+                    dirm = 4#right
+                    xm += speed*dt
+                elif dx<0:
+                    dirm = 2#left
+                    xm -= speed * dt
+            else:
+                if dy>0:
+                    dirm = 1#up
+                    ym += speed * dt
+                else:
+                    dirm = 3#down
+                    ym -= speed * dt
+            xm = round(xm,2)
+            ym = round(ym,2)
+            monsters[mid] = (xm,ym,dirm,speed)
 
     @staticmethod
     def broadcast_monsters_positions():
         data = "monst_pos ;" + ";".join(
             f"{mid} {x} {y} {direction}"
-            for mid, (x, y, direction, steps) in monsters.items()
+            for mid, (x, y, direction,speed) in monsters.items()
         )
         data = data.encode()
 
@@ -168,12 +184,15 @@ class GameServer(QuicConnectionProtocol):
 async def main():
     async def tick_loop():
         while True:
-            dt = 0.05
-            await asyncio.sleep(dt)
-            if connected_clients:
-                GameServer.update_monsters_pos(dt)
-                GameServer.broadcast_positions()
-                GameServer.broadcast_monsters_positions()
+            try:
+                dt = 0.05
+                await asyncio.sleep(dt)
+                if connected_clients:
+                    GameServer.update_monsters_pos(dt)
+                    GameServer.broadcast_positions()
+                    GameServer.broadcast_monsters_positions()
+            except Exception:
+                traceback.print_exc()
 
 
     print("Starting server")
