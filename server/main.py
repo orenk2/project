@@ -1,4 +1,5 @@
 import asyncio
+import time
 from aioquic.asyncio import serve
 from aioquic.asyncio.protocol import QuicConnectionProtocol
 from aioquic.quic.configuration import QuicConfiguration
@@ -10,13 +11,9 @@ from db.db import get_player_id # (username,password)
 from db.db import existing_user # (username)
 import struct
 import random
+import math
 
 connected_clients = set()
-monsters = {1: (1850,2100,1,50), #mon_id : (x,y,dir,steps)
-            2: (1550,2100,2,50),
-            }
-monster_speed = 100
-
 
 class Players:
     def __init__(self):
@@ -38,6 +35,15 @@ class Players:
         return any(p.id == pid for p in self._players.values())
 
 players = Players()
+COOLDOWN_TIMES = {
+    "speed_boost": 10.0,  # אפשר להשתמש בבוסט מהירות פעם ב-10 שניות
+    "life_boost": 15.0,   # חיים פעם ב-15 שניות
+    "shield": 12.0        # מגן פעם ב-12 שניות
+}
+monsters = {1: (1850,2100,1,50), #mon_id : (x,y,dir,steps)
+            2: (1550,2100,2,50),
+            }
+monster_speed = 100
 
 class Player:
     def __init__(self, player_id):
@@ -46,6 +52,8 @@ class Player:
         self.y = 2100
         self.direction = 3
         self.inventory = [None] * 5
+        self.skill_cooldowns = {"speed_boost": 0, "life_boost": 0, "shield": 0}
+        self.speed_boost_end = 0
 
     def add_item(self, item):
         for i in range(5):
@@ -62,11 +70,9 @@ class Player:
 
     def replace_item(self, slt_num, new_slt):
         if 0 <= slt_num < 5 and 0 <= new_slt < 5:
-            if self.inventory[slt_num] is None:
-                return True
-            old_item = self.inventory[new_slt]
-            self.inventory[new_slt] = self.inventory[slt_num]
-            self.inventory[slt_num] = old_item
+            if self.inventory[slt_num] is None and self.inventory[new_slt] is None:
+                return False  # nothing to swap
+            self.inventory[slt_num], self.inventory[new_slt] = self.inventory[new_slt], self.inventory[slt_num]
             return True
         return False
 
@@ -143,25 +149,50 @@ class GameServer(QuicConnectionProtocol):
                     player_new_id = Add_player(username, password)
                     print("New player:", player_new_id)
 
-            # --- MOVE ---
+            elif data.startswith(b"skill "):
+                skill_name = data[6:].decode()
+                p = players.get(self)
+                if not p:
+                    return
+                current_time = time.time()
+                last_use = p.skill_cooldowns.get(skill_name, 0)
+                cooldown_needed = COOLDOWN_TIMES.get(skill_name, 0)
+                if current_time - last_use < cooldown_needed:
+                    remaining = int(cooldown_needed - (current_time - last_use))
+                    print(f"Player {p.id}: Skill {skill_name} on cooldown ({remaining}s left)")
+                    return
+                # update last use
+                p.skill_cooldowns[skill_name] = current_time
+                if skill_name == "speed_boost":
+                    p.speed_boost_end = current_time + 4.5
+                    print(f"Player {p.id} used Speed Boost")
+                elif skill_name == "life_boost":
+                    print(f"Player {p.id} used Life Boost")
+                elif skill_name == "shield":
+                    print(f"Player {p.id} activated Shield")
+
             elif data.startswith(b"move "):
                 payload = data[5:]
-                # unpack 2 bytes x, 2 bytes y, 1 byte direction
                 if len(payload) != 5:
-                    return  # invalid packet
+                    return
                 x, y, direction = struct.unpack("!HHB", payload)
-                # direction is already an int (1=up, 2=left, 3=down, 4=right)
                 p = players.get(self)
-                if p:
-                    p.x = x
-                    p.y = y
-                    p.direction = direction
+                if not p:
+                    return
+                # Anti-cheat
+                old_x, old_y = p.x, p.y
+                distance = math.sqrt((x - old_x) ** 2 + (y - old_y) ** 2)
+                limit = 65 if time.time() < p.speed_boost_end else 27
+                if distance > limit:
+                    print(f"Anti-Cheat: Player {p.id} rejected! Dist: {distance:.2f}px")
+                    return
+                # update position
+                p.x, p.y, p.direction = x, y, direction
 
             # --- inventory ---
             elif data.startswith(b"inv "):
                 self.handle_inventory_message(data[4:])
                 # broadcast updated positions...
-
 
     def handle_inventory_message(self,data) -> None:
         if len(data) != 4:
@@ -181,16 +212,6 @@ class GameServer(QuicConnectionProtocol):
         elif action == 3:  # Swap slots
             player.replace_item(slot1, slot2_or_item)
 
-
-    @staticmethod
-    def broadcast_chat(chat):
-        data = f"chat {chat}".encode()
-        for client in connected_clients:
-            client.send_packet(data)
-
-        for client in connected_clients:
-            client.transmit()
-
     @staticmethod
     def broadcast_positions():
         data = ";".join(
@@ -198,34 +219,34 @@ class GameServer(QuicConnectionProtocol):
             for p in players.all()
             if p.id is not None
         ).encode()
-
         for client in connected_clients:
             client.send_packet(data)
 
-    def send_packet(self, data):
-        stream_id = self._quic.get_next_available_stream_id()
-        self._quic.send_stream_data(stream_id, data, end_stream=True)
-        self.transmit()
+    @staticmethod
+    def send_packet(data):
+        for client in connected_clients:
+            stream_id = client._quic.get_next_available_stream_id()
+            client._quic.send_stream_data(stream_id, data, end_stream=True)
+            client.transmit()
 
     @staticmethod
     def update_monsters_pos(dt):
-        for mid, (x,y,dir,steps) in list(monsters.items()):
-            if dir == 1: #up
+        for mid, (x,y,dir_,steps) in list(monsters.items()):
+            if dir_ == 1: #up
                 y += monster_speed*dt
-            elif dir == 2: #left
+            elif dir_ == 2: #left
                 x -= monster_speed*dt
-            elif dir == 3: #down
+            elif dir_ == 3: #down
                 y -= monster_speed*dt
-            elif dir == 4: #right
+            elif dir_ == 4: #right
                 x += monster_speed*dt
 
             steps -= 1
             if steps <= 0:
-                dir = random.randint(1,4)
+                dir_ = random.randint(1,4)
                 steps = random.randint(30,60)
 
-            monsters[mid] = (x,y,dir,steps)
-
+            monsters[mid] = (x,y,dir_,steps)
 
     @staticmethod
     def broadcast_monsters_positions():
@@ -240,6 +261,14 @@ class GameServer(QuicConnectionProtocol):
             client._quic.send_stream_data(stream_id, data, end_stream=True)
 
         for client in connected_clients:
+            client.transmit()
+
+    @staticmethod
+    def broadcast_chat(message: str):
+        data = f"chat {message}".encode()
+        for client in connected_clients:
+            stream_id = client._quic.get_next_available_stream_id()
+            client._quic.send_stream_data(stream_id, data, end_stream=True)
             client.transmit()
 
 async def main():
