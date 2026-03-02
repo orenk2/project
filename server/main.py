@@ -4,42 +4,89 @@ from aioquic.asyncio.protocol import QuicConnectionProtocol
 from aioquic.quic.configuration import QuicConfiguration
 from aioquic.quic.events import StreamDataReceived
 from aioquic.quic.events import ConnectionTerminated
-#import sqlite3
-#from pathlib import Path
 from db.db import create_db
 from db.db import Add_player
-#from db.db import change_player_place # (player_id,x,y)
-#from db.db import get_player_position # (player_id)
 from db.db import get_player_id # (username,password)
 from db.db import existing_user # (username)
-#import tkinter as tk
 import struct
-#import ast
 import random
 
 connected_clients = set()
-clients_coordinates = {}
-connection = {}
 monsters = {1: (1850,2100,1,50), #mon_id : (x,y,dir,steps)
             2: (1550,2100,2,50),
             }
 monster_speed = 100
 
 
+class Players:
+    def __init__(self):
+        self._players = {}
+
+    def add(self, connection):
+        self._players[connection] = Player(None)
+
+    def remove(self, connection):
+        self._players.pop(connection, None)
+
+    def get(self, connection):
+        return self._players.get(connection)
+
+    def all(self):
+        return self._players.values()
+
+    def id_exists(self, pid):
+        return any(p.id == pid for p in self._players.values())
+
+players = Players()
+
+class Player:
+    def __init__(self, player_id):
+        self.id = player_id
+        self.x = 1700
+        self.y = 2100
+        self.direction = 3
+        self.inventory = [None] * 5
+
+    def add_item(self, item):
+        for i in range(5):
+            if self.inventory[i] is None:
+                self.inventory[i] = item
+                return i
+        return False
+
+    def remove_item(self, slt_num):
+        if 0 <= slt_num < 5:
+            self.inventory[slt_num] = None
+            return True
+        return False
+
+    def replace_item(self, slt_num, new_slt):
+        if 0 <= slt_num < 5 and 0 <= new_slt < 5:
+            if self.inventory[slt_num] is None:
+                return True
+            old_item = self.inventory[new_slt]
+            self.inventory[new_slt] = self.inventory[slt_num]
+            self.inventory[slt_num] = old_item
+            return True
+        return False
+
+    def print_inventory(self):
+        print("inventory is:", self.inventory, flush=True)
+
+
 class GameServer(QuicConnectionProtocol):
     def connection_made(self, transport):
         super().connection_made(transport)
-        connected_clients.add(self)  # add this client
+        connected_clients.add(self)
+        players.add(self)
         print(f"Client connected Total: {len(connected_clients)}")
+
 
     def quic_event_received(self, event):
         if isinstance(event, ConnectionTerminated):
-            if self in connection:
-                pid = connection[self]
-                clients_coordinates.pop(pid, None)
-                del connection[self]
-                connected_clients.discard(self)
-                print(f"Client disconnected. Total: {len(connected_clients)}")
+            connected_clients.discard(self)
+            players.remove(self)
+            print(f"Client disconnected. Total: {len(connected_clients)}")
             return
 
         if isinstance(event, StreamDataReceived):
@@ -56,7 +103,7 @@ class GameServer(QuicConnectionProtocol):
             # --- LOGIN ---
             if data.startswith(b"login "):
                 # strip the "login " prefix
-                payload = data[6:]  # everything after b"login "
+                payload = data[6:]
                 parts = payload.split(b" ", 1)  # split into username and password
                 if len(parts) < 2:
                     return
@@ -69,10 +116,10 @@ class GameServer(QuicConnectionProtocol):
                     new_id = 0
                 else:
                     new_id = new_id[0]
-                if got_in and new_id in connection.values():
+                if got_in and players.id_exists(new_id):
                     got_in = False
                 if got_in:
-                    connection[self] = new_id
+                    players.get(self).id = new_id
                 msg = f"login {got_in} {new_id}".encode()
                 self._quic.send_stream_data(event.stream_id, msg, end_stream=False)
                 self.transmit()
@@ -98,20 +145,48 @@ class GameServer(QuicConnectionProtocol):
 
             # --- MOVE ---
             elif data.startswith(b"move "):
-                payload = data[5:]  # everything after b"move "
+                payload = data[5:]
                 # unpack 2 bytes x, 2 bytes y, 1 byte direction
                 if len(payload) != 5:
                     return  # invalid packet
                 x, y, direction = struct.unpack("!HHB", payload)
                 # direction is already an int (1=up, 2=left, 3=down, 4=right)
-                clients_coordinates[connection[self]] = (x, y, direction)
+                p = players.get(self)
+                if p:
+                    p.x = x
+                    p.y = y
+                    p.direction = direction
+
+            # --- inventory ---
+            elif data.startswith(b"inv "):
+                self.handle_inventory_message(data[4:])
                 # broadcast updated positions...
 
-    def broadcast_chat(self, chat):
+
+    def handle_inventory_message(self,data) -> None:
+        if len(data) != 4:
+            return
+        action, slot1, slot2_or_item = struct.unpack("!BBH", data)
+        player = players.get(self)
+        if not player:
+            return
+
+        # --- Handle actions ---
+        if action == 1:  # Add item
+            player.add_item(slot2_or_item)
+
+        elif action == 2:  # Remove item
+            player.remove_item(slot1)
+
+        elif action == 3:  # Swap slots
+            player.replace_item(slot1, slot2_or_item)
+
+
+    @staticmethod
+    def broadcast_chat(chat):
         data = f"chat {chat}".encode()
         for client in connected_clients:
-            stream_id = client._quic.get_next_available_stream_id()
-            client._quic.send_stream_data(stream_id, data, end_stream=True)
+            client.send_packet(data)
 
         for client in connected_clients:
             client.transmit()
@@ -119,16 +194,18 @@ class GameServer(QuicConnectionProtocol):
     @staticmethod
     def broadcast_positions():
         data = ";".join(
-            f"{pid} {x} {y} {direction}"
-            for pid, (x, y, direction) in clients_coordinates.items()
+            f"{p.id} {p.x} {p.y} {p.direction}"
+            for p in players.all()
+            if p.id is not None
         ).encode()
 
         for client in connected_clients:
-            stream_id = client._quic.get_next_available_stream_id()
-            client._quic.send_stream_data(stream_id, data, end_stream=True)
+            client.send_packet(data)
 
-        for client in connected_clients:
-            client.transmit()
+    def send_packet(self, data):
+        stream_id = self._quic.get_next_available_stream_id()
+        self._quic.send_stream_data(stream_id, data, end_stream=True)
+        self.transmit()
 
     @staticmethod
     def update_monsters_pos(dt):
