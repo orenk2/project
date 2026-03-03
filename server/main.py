@@ -1,4 +1,5 @@
 import asyncio
+import traceback
 import time
 from aioquic.asyncio import serve
 from aioquic.asyncio.protocol import QuicConnectionProtocol
@@ -10,7 +11,6 @@ from db.db import Add_player
 from db.db import get_player_id # (username,password)
 from db.db import existing_user # (username)
 import struct
-import random
 import math
 
 connected_clients = set()
@@ -43,7 +43,6 @@ COOLDOWN_TIMES = {
 monsters = {1: (1850,2100,1,50), #mon_id : (x,y,dir,steps)
             2: (1550,2100,2,50),
             }
-monster_speed = 100
 
 class Player:
     def __init__(self, player_id):
@@ -231,28 +230,59 @@ class GameServer(QuicConnectionProtocol):
 
     @staticmethod
     def update_monsters_pos(dt):
-        for mid, (x,y,dir_,steps) in list(monsters.items()):
-            if dir_ == 1: #up
-                y += monster_speed*dt
-            elif dir_ == 2: #left
-                x -= monster_speed*dt
-            elif dir_ == 3: #down
-                y -= monster_speed*dt
-            elif dir_ == 4: #right
-                x += monster_speed*dt
+        # Get only logged-in players
+        active_players = [p for p in players.all() if p.id is not None]
 
-            steps -= 1
-            if steps <= 0:
-                dir_ = random.randint(1,4)
-                steps = random.randint(30,60)
+        if not active_players:
+            return
 
-            monsters[mid] = (x,y,dir_,steps)
+        for mid, (xm, ym, dirm, speed) in list(monsters.items()):
 
+            closest_distance = None
+            closest_dx = 0
+            closest_dy = 0
+
+            # Find closest player using Player class
+            for p in active_players:
+                dx = p.x - xm
+                dy = p.y - ym
+                distance = math.hypot(dx, dy)
+
+                if closest_distance is None or distance < closest_distance:
+                    closest_distance = distance
+                    closest_dx = dx
+                    closest_dy = dy
+
+            dx = closest_dx
+            dy = closest_dy
+
+            # Movement logic
+            if dx == 0 and dy == 0:
+                dirm = 3  # default down
+            elif abs(dx) >= abs(dy):
+                if dx > 0:
+                    dirm = 4  # right
+                    xm += speed * dt
+                else:
+                    dirm = 2  # left
+                    xm -= speed * dt
+            else:
+                if dy > 0:
+                    dirm = 1  # up
+                    ym += speed * dt
+                else:
+                    dirm = 3  # down
+                    ym -= speed * dt
+
+            xm = round(xm, 2)
+            ym = round(ym, 2)
+
+            monsters[mid] = (xm, ym, dirm, speed)
     @staticmethod
     def broadcast_monsters_positions():
         data = "monst_pos ;" + ";".join(
             f"{mid} {x} {y} {direction}"
-            for mid, (x, y, direction, steps) in monsters.items()
+            for mid, (x, y, direction,speed) in monsters.items()
         )
         data = data.encode()
 
@@ -274,12 +304,15 @@ class GameServer(QuicConnectionProtocol):
 async def main():
     async def tick_loop():
         while True:
-            dt = 0.05
-            await asyncio.sleep(dt)
-            if connected_clients:
-                GameServer.update_monsters_pos(dt)
-                GameServer.broadcast_positions()
-                GameServer.broadcast_monsters_positions()
+            try:
+                dt = 0.05
+                await asyncio.sleep(dt)
+                if connected_clients:
+                    GameServer.update_monsters_pos(dt)
+                    GameServer.broadcast_positions()
+                    GameServer.broadcast_monsters_positions()
+            except Exception:
+                traceback.print_exc()
 
 
     print("Starting server")
