@@ -1,4 +1,3 @@
-#from unittest import skip
 import arcade
 import asyncio
 from aioquic.asyncio import connect, QuicConnectionProtocol
@@ -7,10 +6,25 @@ from aioquic.quic.events import StreamDataReceived
 import time
 import tkinter as tk
 import struct
-#from pyglet.image import Animation
 
 TITLE_FONT = ("Arial", 24, "bold")
 player_id: int
+
+inventory = {
+    0: None,
+    1: None,
+    2: None,
+    3: None,
+    4: None,
+}
+
+def print_inventory():
+    print("inventory is:")
+    for i in range(5):
+        if inventory[i] is not None:
+            print(f"in slot number {i} there is {inventory[i]}")
+        else:
+            print(f"slot number {i} is empty")
 
 def on_close():
     pass
@@ -202,7 +216,7 @@ class GameClient(QuicConnectionProtocol):
         else:
             direction = 4
         # Pack x, y, direction as binary
-        packed_data = struct.pack("!HHB", int(x), int(y), int(direction))  # 2 bytes x, 2 bytes y, 1 byte direction
+        packed_data = struct.pack("!hhB", int(x), int(y), int(direction))  # 2 bytes x, 2 bytes y, 1 byte direction
         # Prepend the ASCII "move " (5 bytes)
         msg = b"move " + packed_data
         self._quic.send_stream_data(stream_id, msg, end_stream=True)
@@ -233,14 +247,44 @@ class GameClient(QuicConnectionProtocol):
     def get_players(self):
         return self.players_positions
 
+    def send_inventory_action(self, action, slot1, slot2_or_item=0):
+        """
+        Sends a compact inventory action to the server.
+
+        Parameters:
+        - protocol: the network protocol instance with a send_stream_data method
+        - action: int (1=add, 2=remove, 3=swap, 4=use)
+        - slot1: int, the slot number affected (0-4)
+        - slot2_or_item: int, item ID for add/use, or second slot for swap
+        """
+
+        # Pack into 1 byte action + 1 byte slot1 + 2 bytes item/slot2
+        # Format: !BBH -> ! = network byte order, B = unsigned char, H = unsigned short
+        msg = b"inv " + struct.pack("!BBH", action, slot1, slot2_or_item)
+
+        # Send via QUIC stream
+        stream_id = self._quic.get_next_available_stream_id()
+        self._quic.send_stream_data(stream_id, msg, end_stream=True)
+        self.transmit()
+
     def get_monsters(self):
         return self.monsters_pos
 
 class GameView(arcade.View):
-    def __init__(self,protocol) -> None:
+    ITEM_IDS = {
+        "sword": 1,
+        "shield": 2,
+        "potion": 3,
+        "bow": 4,
+        "arrow": 5,
+        "helmet": 6,
+    }
+
+    def __init__(self, protocol) -> None:
         super().__init__()
+
         self.protocol = protocol
-        self.other_players_positions = {}
+        self.other_players_positions = []
         self.other_sprites = {}
         self.player_list = arcade.SpriteList()
         self.guy_x = 1700
@@ -248,6 +292,24 @@ class GameView(arcade.View):
         self.chat = ""
         self.send_chat_msg = False
         self.guy_speed = 275
+        self.guy_hp = 100  # יש 100 חיים בתחילת המשחק
+        self.max_hp = 100
+        self.speed_boost_timer = 0
+        self.is_speed_boosted = False # האם הסקיל מופעל
+        self.shield_active = False
+        self.shield_timer = 0.0
+        # הזמן עד לקולדאון
+        self.cooldowns = {
+            "speed_boost": 0.0,
+            "life_boost": 0.0,
+            "shield": 0.0
+        }
+        # הגדרת זמני הקולדאון
+        self.COOLDOWN_MAX = {
+            "speed_boost": 10.0,
+            "life_boost": 15.0,
+            "shield": 12.0
+        }
         self.directions = {"left": False, "right": False, "up": False, "down": False}
         self.hit_box_base_color = (0, 0, 0, 255)
         self.hit_box_coll_color = (255, 0, 0, 255)
@@ -333,6 +395,19 @@ class GameView(arcade.View):
         # Draw all players including yourself
         self.player_list.draw()
 
+        if self.shield_active:
+            arcade.draw_circle_outline(self.guy_x, self.guy_y, 75, arcade.color.CYAN, 3)
+            arcade.draw_circle_filled(self.guy_x, self.guy_y, 75, (0, 255, 255, 60))
+
+        arcade.draw_text(
+            f"HP: {self.guy_hp}",
+            self.guy_x,
+            self.guy_y + 60,  # 60 פיקסלים מעל הראש
+            arcade.color.RED,
+            font_size=12,
+            anchor_x="center"
+        )
+
     def on_key_press(self, symbol: int, modifiers: int) -> None:
         if symbol in (arcade.key.LEFT, arcade.key.A):
             self.directions["left"] = True
@@ -345,6 +420,39 @@ class GameView(arcade.View):
         if symbol == arcade.key.C:
             self.chat = input("")
             self.send_chat_msg = True
+
+        if symbol == arcade.key.KEY_1:
+            # האם הסקיל לא בקול דאון
+            if self.cooldowns["life_boost"] <= 0:
+                self.guy_hp = min(100, self.guy_hp + 20)
+                print(f"Used Life Boost! HP: {self.guy_hp}")
+                # הפעלת הקולדאון
+                self.cooldowns["life_boost"] = self.COOLDOWN_MAX["life_boost"]
+                if hasattr(self.window, 'protocol') and self.window.protocol:
+                    self.window.protocol.send_skill("life_boost")
+
+        if symbol == arcade.key.KEY_2:
+            # האם בקולדאון ופעיל
+            if not self.is_speed_boosted and self.cooldowns["speed_boost"] <= 0:
+                self.guy_speed = 650
+                self.speed_boost_timer = 4.0
+                self.is_speed_boosted = True
+                # הפעלת הקולדאון
+                self.cooldowns["speed_boost"] = self.COOLDOWN_MAX["speed_boost"]
+                print("Speed Boost is on")
+                if hasattr(self.window, 'protocol') and self.window.protocol:
+                    self.window.protocol.send_skill("speed_boost")
+
+        if symbol == arcade.key.KEY_3:
+            # האם בקולדאון
+            if not self.shield_active and self.cooldowns["shield"] <= 0:
+                self.shield_active = True
+                self.shield_timer = 7.0
+                # הפעלת הקולדאון
+                self.cooldowns["shield"] = self.COOLDOWN_MAX["shield"]
+                print("Shield Activated!")
+                if hasattr(self.window, 'protocol') and self.window.protocol:
+                    self.window.protocol.send_skill("shield")
 
     def on_key_release(self, symbol: int, modifiers: int) -> None:
         if symbol in (arcade.key.LEFT, arcade.key.A):
@@ -458,6 +566,47 @@ class GameView(arcade.View):
 
         self.camera.position = self.guy_x, self.guy_y
 
+        if self.shield_active:
+            self.shield_timer -= delta_time
+            if self.shield_timer <= 0:
+                self.shield_active = False
+                print("Shield is over.")
+
+        if self.speed_boost_timer > 0:
+            self.speed_boost_timer -= delta_time
+            if self.speed_boost_timer <= 0:
+                self.guy_speed = 275  # מחזירים למהירות המקורית
+                self.is_speed_boosted = False
+                print("Speed Boost ended.")
+
+        for skill in self.cooldowns:
+            if self.cooldowns[skill] > 0:
+                self.cooldowns[skill] -= delta_time
+                if self.cooldowns[skill] < 0:
+                    self.cooldowns[skill] = 0
+
+    def add_item(self, item):
+        for i in range(5):
+            if inventory[i] is None:
+                inventory[i] = item
+                self.protocol.send_inventory_action(1, i, GameView.ITEM_IDS[item])
+                return i
+        return False
+
+    def remove_item(self, slot):
+        if 0 <= slot < 5 and inventory[slot] is not None:
+            inventory[slot] = None
+            self.protocol.send_inventory_action(2, slot)
+            return True
+        return False
+
+    def replace_item(self, slot1, slot2):
+        if 0 <= slot1 < 5 and 0 <= slot2 < 5:
+            inventory[slot1], inventory[slot2] = inventory[slot2], inventory[slot1]
+            self.protocol.send_inventory_action(action=3, slot1=slot1, slot2_or_item=slot2)
+            return True
+        return False
+
 async def main():
     config = QuicConfiguration(is_client=True)
     config.verify_mode = False
@@ -476,11 +625,11 @@ async def main():
                 await asyncio.sleep(0.01)
         except tk.TclError:
             pass
-        window = arcade.Window(title="hapoel zona", fullscreen=False)
-        game_view = GameView(protocol)
-        window.show_view(game_view)
-        last_time = time.perf_counter()
-        net_timer = 0.0
+            window = arcade.Window(title="hapoel zona", fullscreen=False)
+            game_view = GameView(protocol)
+            window.show_view(game_view)
+            last_time = time.perf_counter()
+            net_timer = 0.0
 
         while not window.has_exit:
             target_dt = 1 / 60
@@ -514,6 +663,7 @@ async def main():
             if game_view.send_chat_msg:
                 protocol.send_chat(game_view.chat)
                 game_view.send_chat_msg = False
+
 
             frame_time = time.perf_counter() - current_time
             sleep_time = target_dt - frame_time

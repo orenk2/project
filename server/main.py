@@ -1,46 +1,97 @@
 import asyncio
 import traceback
-
+import time
 from aioquic.asyncio import serve
 from aioquic.asyncio.protocol import QuicConnectionProtocol
 from aioquic.quic.configuration import QuicConfiguration
 from aioquic.quic.events import StreamDataReceived
 from aioquic.quic.events import ConnectionTerminated
-#import sqlite3
-#from pathlib import Path
 from db.db import create_db
 from db.db import Add_player
-#from db.db import change_player_place # (player_id,x,y)
-#from db.db import get_player_position # (player_id)
 from db.db import get_player_id # (username,password)
 from db.db import existing_user # (username)
-#import tkinter as tk
 import struct
-#import ast
 import math
 
 connected_clients = set()
-clients_coordinates = {}
-connection = {}
-monsters = {1: (1850,2100,5,225), #mon_id : (x,y,dir,speed)
-            2: (1550,2000,5,175),
+
+class Players:
+    def __init__(self):
+        self._players = {}
+
+    def add(self, connection):
+        self._players[connection] = Player(None)
+
+    def remove(self, connection):
+        self._players.pop(connection, None)
+
+    def get(self, connection):
+        return self._players.get(connection)
+
+    def all(self):
+        return self._players.values()
+
+    def id_exists(self, pid):
+        return any(p.id == pid for p in self._players.values())
+
+players = Players()
+COOLDOWN_TIMES = {
+    "speed_boost": 10.0,  # אפשר להשתמש בבוסט מהירות פעם ב-10 שניות
+    "life_boost": 15.0,   # חיים פעם ב-15 שניות
+    "shield": 12.0        # מגן פעם ב-12 שניות
+}
+monsters = {1: (1850,2100,1,50), #mon_id : (x,y,dir,steps)
+            2: (1550,2100,2,50),
             }
+
+class Player:
+    def __init__(self, player_id):
+        self.id = player_id
+        self.x = 1700
+        self.y = 2100
+        self.direction = 3
+        self.inventory = [None] * 5
+        self.skill_cooldowns = {"speed_boost": 0, "life_boost": 0, "shield": 0}
+        self.speed_boost_end = 0
+
+    def add_item(self, item):
+        for i in range(5):
+            if self.inventory[i] is None:
+                self.inventory[i] = item
+                return i
+        return False
+
+    def remove_item(self, slt_num):
+        if 0 <= slt_num < 5:
+            self.inventory[slt_num] = None
+            return True
+        return False
+
+    def replace_item(self, slt_num, new_slt):
+        if 0 <= slt_num < 5 and 0 <= new_slt < 5:
+            if self.inventory[slt_num] is None and self.inventory[new_slt] is None:
+                return False  # nothing to swap
+            self.inventory[slt_num], self.inventory[new_slt] = self.inventory[new_slt], self.inventory[slt_num]
+            return True
+        return False
+
+    def print_inventory(self):
+        print("inventory is:", self.inventory, flush=True)
 
 
 class GameServer(QuicConnectionProtocol):
     def connection_made(self, transport):
         super().connection_made(transport)
-        connected_clients.add(self)  # add this client
+        connected_clients.add(self)
+        players.add(self)
         print(f"Client connected Total: {len(connected_clients)}")
+
 
     def quic_event_received(self, event):
         if isinstance(event, ConnectionTerminated):
-            if self in connection:
-                pid = connection[self]
-                clients_coordinates.pop(pid, None)
-                del connection[self]
-                connected_clients.discard(self)
-                print(f"Client disconnected. Total: {len(connected_clients)}")
+            connected_clients.discard(self)
+            players.remove(self)
+            print(f"Client disconnected. Total: {len(connected_clients)}")
             return
 
         if isinstance(event, StreamDataReceived):
@@ -57,7 +108,7 @@ class GameServer(QuicConnectionProtocol):
             # --- LOGIN ---
             if data.startswith(b"login "):
                 # strip the "login " prefix
-                payload = data[6:]  # everything after b"login "
+                payload = data[6:]
                 parts = payload.split(b" ", 1)  # split into username and password
                 if len(parts) < 2:
                     return
@@ -70,10 +121,10 @@ class GameServer(QuicConnectionProtocol):
                     new_id = 0
                 else:
                     new_id = new_id[0]
-                if got_in and new_id in connection.values():
+                if got_in and players.id_exists(new_id):
                     got_in = False
                 if got_in:
-                    connection[self] = new_id
+                    players.get(self).id = new_id
                 msg = f"login {got_in} {new_id}".encode()
                 self._quic.send_stream_data(event.stream_id, msg, end_stream=False)
                 self.transmit()
@@ -97,75 +148,136 @@ class GameServer(QuicConnectionProtocol):
                     player_new_id = Add_player(username, password)
                     print("New player:", player_new_id)
 
-            # --- MOVE ---
+            elif data.startswith(b"skill "):
+                skill_name = data[6:].decode()
+                p = players.get(self)
+                if not p:
+                    return
+                current_time = time.time()
+                last_use = p.skill_cooldowns.get(skill_name, 0)
+                cooldown_needed = COOLDOWN_TIMES.get(skill_name, 0)
+                if current_time - last_use < cooldown_needed:
+                    remaining = int(cooldown_needed - (current_time - last_use))
+                    print(f"Player {p.id}: Skill {skill_name} on cooldown ({remaining}s left)")
+                    return
+                # update last use
+                p.skill_cooldowns[skill_name] = current_time
+                if skill_name == "speed_boost":
+                    p.speed_boost_end = current_time + 4.5
+                    print(f"Player {p.id} used Speed Boost")
+                elif skill_name == "life_boost":
+                    print(f"Player {p.id} used Life Boost")
+                elif skill_name == "shield":
+                    print(f"Player {p.id} activated Shield")
+
             elif data.startswith(b"move "):
-                payload = data[5:]  # everything after b"move "
-                # unpack 2 bytes x, 2 bytes y, 1 byte direction
+                payload = data[5:]
                 if len(payload) != 5:
-                    return  # invalid packet
+                    return
                 x, y, direction = struct.unpack("!HHB", payload)
-                # direction is already an int (1=up, 2=left, 3=down, 4=right)
-                clients_coordinates[connection[self]] = (x, y, direction)
+                p = players.get(self)
+                if not p:
+                    return
+                # Anti-cheat
+                old_x, old_y = p.x, p.y
+                distance = math.sqrt((x - old_x) ** 2 + (y - old_y) ** 2)
+                limit = 65 if time.time() < p.speed_boost_end else 27
+                if distance > limit:
+                    print(f"Anti-Cheat: Player {p.id} rejected! Dist: {distance:.2f}px")
+                    return
+                # update position
+                p.x, p.y, p.direction = x, y, direction
+
+            # --- inventory ---
+            elif data.startswith(b"inv "):
+                self.handle_inventory_message(data[4:])
                 # broadcast updated positions...
 
-    def broadcast_chat(self, chat):
-        data = f"chat {chat}".encode()
-        for client in connected_clients:
-            stream_id = client._quic.get_next_available_stream_id()
-            client._quic.send_stream_data(stream_id, data, end_stream=True)
+    def handle_inventory_message(self,data) -> None:
+        if len(data) != 4:
+            return
+        action, slot1, slot2_or_item = struct.unpack("!BBH", data)
+        player = players.get(self)
+        if not player:
+            return
 
-        for client in connected_clients:
-            client.transmit()
+        # --- Handle actions ---
+        if action == 1:  # Add item
+            player.add_item(slot2_or_item)
+
+        elif action == 2:  # Remove item
+            player.remove_item(slot1)
+
+        elif action == 3:  # Swap slots
+            player.replace_item(slot1, slot2_or_item)
 
     @staticmethod
     def broadcast_positions():
         data = ";".join(
-            f"{pid} {x} {y} {direction}"
-            for pid, (x, y, direction) in clients_coordinates.items()
+            f"{p.id} {p.x} {p.y} {p.direction}"
+            for p in players.all()
+            if p.id is not None
         ).encode()
+        for client in connected_clients:
+            client.send_packet(data)
 
+    @staticmethod
+    def send_packet(data):
         for client in connected_clients:
             stream_id = client._quic.get_next_available_stream_id()
             client._quic.send_stream_data(stream_id, data, end_stream=True)
-
-        for client in connected_clients:
             client.transmit()
 
     @staticmethod
-    def update_monsters_pos(dt,):
-        if not clients_coordinates:
-            return
-        for mid, (xm, ym, dirm,speed) in list(monsters.items()):
-            closest_p = (0,-1,0,0)# id,distance,dx,dy
-            for cid, (xc,yc,dirc) in list(clients_coordinates.items()):
-                dx = xc - xm
-                dy = yc - ym
-                distance = math.hypot(dx,dy)#calculates the distance from the monster
-                if closest_p[1] == -1 or closest_p[1]> distance:
-                    closest_p = (cid,distance,dx,dy)
-            print(closest_p)
-            cid,distance,dx,dy = closest_p
-            if dx == dy and dx == 0:
-                dirm = 3
+    def update_monsters_pos(dt):
+        # Get only logged-in players
+        active_players = [p for p in players.all() if p.id is not None]
 
-            elif abs(dx)>=abs(dy):
-                if dx>0:
-                    dirm = 4#right
-                    xm += speed*dt
-                elif dx<0:
-                    dirm = 2#left
+        if not active_players:
+            return
+
+        for mid, (xm, ym, dirm, speed) in list(monsters.items()):
+
+            closest_distance = None
+            closest_dx = 0
+            closest_dy = 0
+
+            # Find closest player using Player class
+            for p in active_players:
+                dx = p.x - xm
+                dy = p.y - ym
+                distance = math.hypot(dx, dy)
+
+                if closest_distance is None or distance < closest_distance:
+                    closest_distance = distance
+                    closest_dx = dx
+                    closest_dy = dy
+
+            dx = closest_dx
+            dy = closest_dy
+
+            # Movement logic
+            if dx == 0 and dy == 0:
+                dirm = 3  # default down
+            elif abs(dx) >= abs(dy):
+                if dx > 0:
+                    dirm = 4  # right
+                    xm += speed * dt
+                else:
+                    dirm = 2  # left
                     xm -= speed * dt
             else:
-                if dy>0:
-                    dirm = 1#up
+                if dy > 0:
+                    dirm = 1  # up
                     ym += speed * dt
                 else:
-                    dirm = 3#down
+                    dirm = 3  # down
                     ym -= speed * dt
-            xm = round(xm,2)
-            ym = round(ym,2)
-            monsters[mid] = (xm,ym,dirm,speed)
 
+            xm = round(xm, 2)
+            ym = round(ym, 2)
+
+            monsters[mid] = (xm, ym, dirm, speed)
     @staticmethod
     def broadcast_monsters_positions():
         data = "monst_pos ;" + ";".join(
@@ -179,6 +291,14 @@ class GameServer(QuicConnectionProtocol):
             client._quic.send_stream_data(stream_id, data, end_stream=True)
 
         for client in connected_clients:
+            client.transmit()
+
+    @staticmethod
+    def broadcast_chat(message: str):
+        data = f"chat {message}".encode()
+        for client in connected_clients:
+            stream_id = client._quic.get_next_available_stream_id()
+            client._quic.send_stream_data(stream_id, data, end_stream=True)
             client.transmit()
 
 async def main():
