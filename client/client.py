@@ -26,6 +26,10 @@ def print_inventory():
         else:
             print(f"slot number {i} is empty")
 
+def play_gun_sound():
+    gun_sound = arcade.load_sound("sounds/voice.wav")
+    arcade.play_sound(gun_sound, volume=1.0)
+
 def on_close():
     pass
 
