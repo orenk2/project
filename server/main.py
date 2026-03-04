@@ -24,7 +24,7 @@ monsters = {1: (1850,2100,1,50), #mon_id : (x,y,dir,steps)
             2: (1550,2100,2,50),
             }
 monster_speed = 100
-
+player_usernames = {}  # pid -> username
 
 class GameServer(QuicConnectionProtocol):
     def connection_made(self, transport):
@@ -37,6 +37,7 @@ class GameServer(QuicConnectionProtocol):
             if self in connection:
                 pid = connection[self]
                 clients_coordinates.pop(pid, None)
+                player_usernames.pop(pid, None)
                 del connection[self]
                 connected_clients.discard(self)
                 print(f"Client disconnected. Total: {len(connected_clients)}")
@@ -73,6 +74,8 @@ class GameServer(QuicConnectionProtocol):
                     got_in = False
                 if got_in:
                     connection[self] = new_id
+                    player_usernames[new_id] = username
+                    connected_clients.add(self)
                 msg = f"login {got_in} {new_id}".encode()
                 self._quic.send_stream_data(event.stream_id, msg, end_stream=False)
                 self.transmit()
@@ -105,6 +108,8 @@ class GameServer(QuicConnectionProtocol):
                 x, y, direction = struct.unpack("!HHB", payload)
                 # direction is already an int (1=up, 2=left, 3=down, 4=right)
                 clients_coordinates[connection[self]] = (x, y, direction)
+                GameServer.broadcast_positions()
+                return
                 # broadcast updated positions...
 
     def broadcast_chat(self, chat):
@@ -119,9 +124,10 @@ class GameServer(QuicConnectionProtocol):
     @staticmethod
     def broadcast_positions():
         data = ";".join(
-            f"{pid} {x} {y} {direction}"
+            f"{pid} {player_usernames.get(pid, f'Player{pid}')} {x} {y} {direction}"
             for pid, (x, y, direction) in clients_coordinates.items()
-        ).encode()
+        )
+        data = (data + ";").encode()
 
         for client in connected_clients:
             stream_id = client._quic.get_next_available_stream_id()
