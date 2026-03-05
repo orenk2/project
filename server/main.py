@@ -40,9 +40,10 @@ COOLDOWN_TIMES = {
     "life_boost": 15.0,   # חיים פעם ב-15 שניות
     "shield": 12.0        # מגן פעם ב-12 שניות
 }
-monsters = {1: (1850,2100,1,50), #mon_id : (x,y,dir,steps)
-            2: (1550,2100,2,50),
+monsters = {1: (1850,2100,5,225), #mon_id : (x,y,dir,speed)
+            2: (1550,2000,5,175),
             }
+
 
 class Player:
     def __init__(self, player_id):
