@@ -181,19 +181,20 @@ class GameClient(QuicConnectionProtocol):
             else:
                 # example server message: "10 20 left;15 30 right"
                 raw_players = event.data.decode().split(";")
-                # build a fresh list of current players
                 new_players_positions = {}
                 for p in raw_players:
                     if not p.strip():
                         continue
+
                     parts = p.split()
                     if len(parts) != 4:
                         continue
-                    pid, x, y, direction = p.split()  # use a tuple of (x,y,direction) as value
+
+                    pid, x, y, direction = parts
                     pid = int(pid)
                     x = int(x)
                     y = int(y)
-                    direction = int(direction)  # <-- convert to int
+                    direction = int(direction)
 
                     if direction == 1:
                         direction = "up"
@@ -203,8 +204,9 @@ class GameClient(QuicConnectionProtocol):
                         direction = "down"
                     else:
                         direction = "right"
-                    new_players_positions[p] = (pid, x, y, direction)
-                # replace old players with the new snapshot
+
+                    new_players_positions[pid] = (pid, x, y, direction)
+
                 self.players_positions = new_players_positions
                 self.players = list(new_players_positions.keys())
                 return
