@@ -11,11 +11,11 @@ TITLE_FONT = ("Arial", 24, "bold")
 player_id: int
 
 inventory = {
-    0: None,
-    1: None,
-    2: None,
-    3: None,
-    4: None,
+    0: 0,
+    1: 0,
+    2: 0,
+    3: 0,
+    4: 0,
 }
 
 def print_inventory():
@@ -181,19 +181,20 @@ class GameClient(QuicConnectionProtocol):
             else:
                 # example server message: "10 20 left;15 30 right"
                 raw_players = event.data.decode().split(";")
-                # build a fresh list of current players
                 new_players_positions = {}
                 for p in raw_players:
                     if not p.strip():
                         continue
+
                     parts = p.split()
                     if len(parts) != 4:
                         continue
-                    pid, x, y, direction = p.split()  # use a tuple of (x,y,direction) as value
+
+                    pid, x, y, direction = parts
                     pid = int(pid)
                     x = int(x)
                     y = int(y)
-                    direction = int(direction)  # <-- convert to int
+                    direction = int(direction)
 
                     if direction == 1:
                         direction = "up"
@@ -203,8 +204,9 @@ class GameClient(QuicConnectionProtocol):
                         direction = "down"
                     else:
                         direction = "right"
-                    new_players_positions[p] = (pid, x, y, direction)
-                # replace old players with the new snapshot
+
+                    new_players_positions[pid] = (pid, x, y, direction)
+
                 self.players_positions = new_players_positions
                 self.players = list(new_players_positions.keys())
                 return
@@ -220,7 +222,7 @@ class GameClient(QuicConnectionProtocol):
         else:
             direction = 4
         # Pack x, y, direction as binary
-        packed_data = struct.pack("!hhB", int(x), int(y), int(direction))  # 2 bytes x, 2 bytes y, 1 byte direction
+        packed_data = struct.pack("!iiB", int(x), int(y), int(direction))  # 2 bytes x, 2 bytes y, 1 byte direction
         # Prepend the ASCII "move " (5 bytes)
         msg = b"move " + packed_data
         self._quic.send_stream_data(stream_id, msg, end_stream=True)
@@ -591,7 +593,7 @@ class GameView(arcade.View):
 
     def add_item(self, item):
         for i in range(5):
-            if inventory[i] is None:
+            if inventory[i] == 0:
                 inventory[i] = item
                 self.protocol.send_inventory_action(1, i, GameView.ITEM_IDS[item])
                 return i
@@ -599,7 +601,7 @@ class GameView(arcade.View):
 
     def remove_item(self, slot):
         if 0 <= slot < 5 and inventory[slot] is not None:
-            inventory[slot] = None
+            inventory[slot] = 0
             self.protocol.send_inventory_action(2, slot)
             return True
         return False
