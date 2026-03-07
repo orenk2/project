@@ -1,18 +1,57 @@
+# Fix macOS crash when switching windows (NSPersistentUIRequiresSecureCoding / SIGTRAP)
+# Must be set before any GUI (tkinter/arcade) is initialized
+import os
+os.environ["NSDocumentRevisionsDebugMode"] = "NO"
+os.environ["PYTHONAPPKIT_DISABLE_STATE_RESTORATION"] = "YES"
+os.environ["ApplePersistenceIgnoreState"] = "YES"
+os.environ["NSQuitAlwaysKeepsWindows"] = "NO"
+os.putenv("NSDocumentRevisionsDebugMode", "NO")
+os.putenv("PYTHONAPPKIT_DISABLE_STATE_RESTORATION", "YES")
+os.putenv("ApplePersistenceIgnoreState", "YES")
+os.putenv("NSQuitAlwaysKeepsWindows", "NO")
 
-# from unittest import skip
 import arcade
 import asyncio
+import signal
+
+# Suppress SIGTRAP from macOS AppKit state restoration (harmless on non-macOS)
+try:
+    signal.signal(signal.SIGTRAP, signal.SIG_IGN)
+except (OSError, ValueError):
+    pass
+
 from aioquic.asyncio import connect, QuicConnectionProtocol
 from aioquic.quic.configuration import QuicConfiguration
 from aioquic.quic.events import StreamDataReceived
 import time
 import tkinter as tk
 import struct
-
-# from pyglet.image import Animation
+import math
 
 TITLE_FONT = ("Arial", 24, "bold")
 player_id: int
+
+inventory = {
+    0: 0,
+    1: 0,
+    2: 0,
+    3: 0,
+    4: 0,
+}
+
+
+def print_inventory():
+    print("inventory is:")
+    for i in range(5):
+        if inventory[i] is not None:
+            print(f"in slot number {i} there is {inventory[i]}")
+        else:
+            print(f"slot number {i} is empty")
+
+
+def play_gun_sound():
+    gun_sound = arcade.load_sound("sounds/voice.wav")
+    arcade.play_sound(gun_sound, volume=1.0)
 
 
 def on_close():
@@ -25,12 +64,11 @@ def clear_window(window):
 
 
 def to_game_pressed():
-    root.quit()  # exits the UI loop
+    root.quit()
     root.destroy()
 
 
 def log_in_submit(self):
-    # getting input from boxes
     username = username_box.get()
     password = password_box.get()
     self.send_login(username, password)
@@ -48,8 +86,7 @@ def sign_up_submit(self):
 def sign_up_screen(self):
     global username_box, password_box, confirm_password_box
     clear_window(root)
-    tk.Label(root).grid(row=0, column=0, padx=30, pady=20)  # padding
-    # creating labels input boxes and submit button
+    tk.Label(root).grid(row=0, column=0, padx=30, pady=20)
     tk.Label(root, text="SIGN UP", font=TITLE_FONT).grid(row=0, column=2, padx=50, pady=20)
     tk.Label(root, text="pick a Username:").grid(row=2, column=1, padx=10, pady=10)
     tk.Label(root, text="pick a password:").grid(row=4, column=1, padx=10, pady=10)
@@ -68,8 +105,7 @@ def sign_up_screen(self):
 
 def log_in_screen(self):
     clear_window(root)
-    tk.Label(root).grid(row=0, column=0, padx=30, pady=20)  # padding
-    # creating labels input boxes and submit button
+    tk.Label(root).grid(row=0, column=0, padx=30, pady=20)
     global username_box, password_box
     tk.Label(root, text="LOG IN", font=TITLE_FONT).grid(row=0, column=2, padx=50, pady=20)
     tk.Label(root, text="Username:").grid(row=2, column=1, padx=10, pady=10)
@@ -91,21 +127,24 @@ class GameClient(QuicConnectionProtocol):
         self.players_positions = {}
         self.players = []
         self.chat_all = None
+        self.server_bullets = {}
+        self.server_sword_swings = {}  # pid -> direction string
+        self.monsters_pos = {}
 
     def quic_event_received(self, event):
         if isinstance(event, StreamDataReceived):
-            msg = event.data.decode().split(" ")
+            raw = event.data.decode()
+
+            msg = raw.split(" ")
             if msg[0] == "login":
                 got_in = msg[1]
                 if got_in == "True":
                     clear_window(root)
-                    # padding
                     root.grid_columnconfigure(0, weight=1)
                     root.grid_columnconfigure(1, weight=1)
                     root.grid_columnconfigure(2, weight=1)
                     tk.Label(root).grid(row=1, column=1, pady=15)
-                    tk.Label(root, text="LOGGED IN SUCCESSFULLY", font=TITLE_FONT, fg="green").grid(row=0, column=1,
-                                                                                                    pady=10)
+                    tk.Label(root, text="LOGGED IN SUCCESSFULLY", font=TITLE_FONT, fg="green").grid(row=0, column=1, pady=10)
                     to_game = tk.Button(root, text="to game", command=to_game_pressed, padx=20, pady=20)
                     to_game.grid(row=2, column=1)
                     global player_id
@@ -113,6 +152,7 @@ class GameClient(QuicConnectionProtocol):
                 else:
                     tk.Label(root, text="username or password incorrect", fg="red").grid(row=5, column=2, columnspan=2)
                 return
+
             elif msg[0] == "signup":
                 confirmed = msg[1]
                 if confirmed == "True":
@@ -121,42 +161,36 @@ class GameClient(QuicConnectionProtocol):
                     root.grid_columnconfigure(1, weight=1)
                     root.grid_columnconfigure(2, weight=1)
                     tk.Label(root).grid(row=1, column=1, pady=15)
-                    tk.Label(root, text="SIGNED UP SUCCESSFULLY", font=TITLE_FONT, fg="green").grid(row=0, column=1,
-                                                                                                    pady=10)
+                    tk.Label(root, text="SIGNED UP SUCCESSFULLY", font=TITLE_FONT, fg="green").grid(row=0, column=1, pady=10)
                     to_login = tk.Button(root, text="to log in", command=lambda: log_in_screen(self), padx=20, pady=20)
                     to_login.grid(row=2, column=1)
                 else:
                     result = tk.Label(root)
                     result.grid(row=7, column=2, columnspan=5)
                     result.destroy()
-                    result = tk.Label(root, text="username unavailable or password and confirmation do not match",
-                                      fg="red")
+                    result = tk.Label(root, text="username unavailable or password and confirmation do not match", fg="red")
                     result.grid(row=7, column=2, columnspan=2)
                 return
 
             elif msg[0] == "chat":
-                data = msg[1:]
-                joined = "".join(data)
-                print(joined)
-                print("ads")
+                print("".join(msg[1:]))
                 return
-            else:
-                # example server message: "10 20 left;15 30 right"
-                raw_players = event.data.decode().split(";")
-                # build a fresh list of current players
-                new_players_positions = {}
-                for p in raw_players:
-                    if not p.strip():
+
+            # --- MONSTER POSITIONS ---
+            elif msg[0] == "monst_pos":
+                monsters = raw.split(";")
+                monsters.pop(0)  # remove "monst_pos " prefix entry
+                new_monsters_pos = {}
+                for mon in monsters:
+                    if not mon.strip():
                         continue
-                    parts = p.split()
+                    parts = mon.split()
                     if len(parts) != 4:
                         continue
-                    pid, x, y, direction = p.split()  # use a tuple of (x,y,direction) as value
-                    pid = int(pid)
-                    x = int(x)
-                    y = int(y)
-                    direction = int(direction)  # <-- convert to int
-
+                    mid = int(parts[0])
+                    x = float(parts[1])
+                    y = float(parts[2])
+                    direction = int(parts[3])
                     if direction == 1:
                         direction = "up"
                     elif direction == 2:
@@ -165,13 +199,79 @@ class GameClient(QuicConnectionProtocol):
                         direction = "down"
                     else:
                         direction = "right"
-                    new_players_positions[p] = (pid, x, y, direction)
-                # replace old players with the new snapshot
-                self.players_positions = new_players_positions
-                self.players = list(new_players_positions.keys())
+                    new_monsters_pos[mid] = (x, y, direction)
+                self.monsters_pos = new_monsters_pos
                 return
 
-    def send_coordinates(self, x, y, direction):
+            # --- POSITION + WEAPON BROADCAST ---
+            # Format: "players\nbullets\nswords"
+            parts_split = raw.split("\n")
+            players_part = parts_split[0] if len(parts_split) > 0 else ""
+            bullets_part = parts_split[1] if len(parts_split) > 1 else ""
+            swords_part  = parts_split[2] if len(parts_split) > 2 else ""
+
+            new_players_positions = {}
+            for p in players_part.split(";"):
+                if not p.strip():
+                    continue
+                parts = p.split()
+                if len(parts) != 5:
+                    continue
+                pid, x, y, direction, equipped = parts
+                pid = int(pid)
+                x = int(x)
+                y = int(y)
+                direction = int(direction)
+                equipped = int(equipped)
+                if equipped == 1:
+                    equipped = "gun"
+                elif equipped == 2:
+                    equipped = "sword"
+                else:
+                    equipped = None
+                if direction == 1:
+                    direction = "up"
+                elif direction == 2:
+                    direction = "left"
+                elif direction == 3:
+                    direction = "down"
+                else:
+                    direction = "right"
+                new_players_positions[p] = (pid, x, y, direction, equipped)
+
+            self.players_positions = new_players_positions
+            self.players = list(new_players_positions.keys())
+
+            # Parse bullets: "bid,pid,x,y,dir"
+            new_bullets = {}
+            if bullets_part.strip():
+                for entry in bullets_part.split("|"):
+                    entry = entry.strip()
+                    if not entry:
+                        continue
+                    parts = entry.split(",")
+                    if len(parts) != 5:
+                        continue
+                    bid, pid, x, y, direction = parts
+                    new_bullets[int(bid)] = (int(pid), int(x), int(y), int(direction))
+            self.server_bullets = new_bullets
+
+            # Parse sword swings: "sid,pid,dir"
+            new_sword_swings = {}
+            dir_map = {1: "up", 2: "left", 3: "down", 4: "right"}
+            if swords_part.strip():
+                for entry in swords_part.split("|"):
+                    entry = entry.strip()
+                    if not entry:
+                        continue
+                    parts = entry.split(",")
+                    if len(parts) != 3:
+                        continue
+                    sid, pid, direction = int(parts[0]), int(parts[1]), int(parts[2])
+                    new_sword_swings[pid] = dir_map.get(direction, "down")
+            self.server_sword_swings = new_sword_swings
+
+    def send_coordinates(self, x, y, direction, equipped):
         stream_id = self._quic.get_next_available_stream_id()
         if direction == "up":
             direction = 1
@@ -181,80 +281,173 @@ class GameClient(QuicConnectionProtocol):
             direction = 3
         else:
             direction = 4
-        # Pack x, y, direction as binarya
-        packed_data = struct.pack("!hhB", int(x), int(y), int(direction))  # 2 bytes x, 2 bytes y, 1 byte direction
-        # Prepend the ASCII "move " (5 bytes)
-        msg = b"move " + packed_data
-        self._quic.send_stream_data(stream_id, msg, end_stream=True)
+        # equipped: 0=none, 1=gun, 2=sword
+        if equipped == "sword":
+            equipped_int = 2
+        elif equipped:
+            equipped_int = 1
+        else:
+            equipped_int = 0
+        packed_data = struct.pack("!HHBB", int(x), int(y), int(direction), equipped_int)
+        self._quic.send_stream_data(stream_id, b"move " + packed_data, end_stream=True)
         self.transmit()
 
     def send_login(self, username, password):
         stream_id = self._quic.get_next_available_stream_id()
-        # concatenate the bytes directly, with a space separator for parsing
-        msg = b"login " + username.encode('utf-8') + b" " + password.encode('utf-8')
-        self._quic.send_stream_data(stream_id, msg, end_stream=True)
+        self._quic.send_stream_data(stream_id, b"login " + username.encode() + b" " + password.encode(), end_stream=True)
         self.transmit()
 
     def send_signup(self, username, password, confirm_password):
         stream_id = self._quic.get_next_available_stream_id()
-        msg = b"signup " + username.encode('utf-8') + b" " + password.encode('utf-8') + b" " + confirm_password.encode(
-            'utf-8')
-        self._quic.send_stream_data(stream_id, msg, end_stream=True)
+        self._quic.send_stream_data(stream_id, b"signup " + username.encode() + b" " + password.encode() + b" " + confirm_password.encode(), end_stream=True)
         self.transmit()
 
     def send_chat(self, chat):
-        print("SENDING CHAT:", chat)
         stream_id = self._quic.get_next_available_stream_id()
         encoded = chat.encode("utf-8")
         packet = struct.pack("!4sH", b"chat", len(encoded)) + encoded
         self._quic.send_stream_data(stream_id, packet, end_stream=True)
         self.transmit()
 
+    def send_bullet(self, x, y, direction):
+        stream_id = self._quic.get_next_available_stream_id()
+        if direction == "up":
+            dir_int = 1
+        elif direction == "left":
+            dir_int = 2
+        elif direction == "down":
+            dir_int = 3
+        else:
+            dir_int = 4
+        packed = struct.pack("!HHB", int(x), int(y), dir_int)
+        self._quic.send_stream_data(stream_id, b"bullet " + packed, end_stream=True)
+        self.transmit()
+
+    def send_sword_swing(self, direction):
+        """Send a sword swing as a dedicated sword packet."""
+        stream_id = self._quic.get_next_available_stream_id()
+        dir_int = {"up": 1, "left": 2, "down": 3, "right": 4}.get(direction, 4)
+        packed = struct.pack("!B", dir_int)
+        self._quic.send_stream_data(stream_id, b"sword " + packed, end_stream=True)
+        self.transmit()
+
+    def send_skill(self, skill_name):
+        stream_id = self._quic.get_next_available_stream_id()
+        self._quic.send_stream_data(stream_id, b"skill " + skill_name.encode(), end_stream=True)
+        self.transmit()
+
+    def send_inventory_action(self, action, slot1, slot2_or_item=0):
+        msg = b"inv " + struct.pack("!BBH", action, slot1, slot2_or_item)
+        stream_id = self._quic.get_next_available_stream_id()
+        self._quic.send_stream_data(stream_id, msg, end_stream=True)
+        self.transmit()
+
     def get_players(self):
         return self.players_positions
 
+    def get_bullets(self):
+        return self.server_bullets
+
+    def get_sword_swings(self):
+        return self.server_sword_swings
+
+    def get_monsters(self):
+        return self.monsters_pos
+
 
 class GameView(arcade.View):
-    def __init__(self) -> None:
+    ITEM_IDS = {
+        "sword": 1,
+        "shield": 2,
+        "potion": 3,
+        "bow": 4,
+        "arrow": 5,
+        "helmet": 6,
+    }
+
+    def __init__(self, protocol) -> None:
         super().__init__()
-        self.other_players_positions = []
+        self.protocol = protocol
+        self.other_players_positions = {}
         self.other_sprites = {}
         self.player_list = arcade.SpriteList()
 
-        # WEAPON ADDITIONS
         self.bullet_list = arcade.SpriteList()
         self.gun_list = arcade.SpriteList()
         self.gun_equipped = False
 
+        self.other_bullet_sprites = {}
+        self.other_bullet_list = arcade.SpriteList()
 
+        # Gun textures
         self.gun_textures = {
-            "up": arcade.load_texture("graphics/gun/gunUP.png"),
-            "down": arcade.load_texture("graphics/gun/gunDOWN.png"),
-            "left": arcade.load_texture("graphics/gun/gunLEFT.png"),
-            "right": arcade.load_texture("graphics/gun/gunRIGHT.png")
+            "up":    arcade.load_texture("graphics/gun/gunUP.png"),
+            "down":  arcade.load_texture("graphics/gun/gunDOWN.png"),
+            "left":  arcade.load_texture("graphics/gun/gunLEFT.png"),
+            "right": arcade.load_texture("graphics/gun/gunRIGHT.png"),
         }
-
         self.gun_sprite = arcade.Sprite(scale=0.3)
         self.gun_sprite.texture = self.gun_textures["down"]
         self.gun_list.append(self.gun_sprite)
+
+        self.other_gun_sprites = {}
+        self.other_gun_list = arcade.SpriteList()
+
+        # Sword textures
+        self.sword_equipped = False
+        self.sword_textures = {
+            "up":    arcade.load_texture("graphics/sword/swordUP.png"),
+            "down":  arcade.load_texture("graphics/sword/swordDOWN.png"),
+            "left":  arcade.load_texture("graphics/sword/swordLEFT.png"),
+            "right": arcade.load_texture("graphics/sword/swordRIGHT.png"),
+        }
+        self.sword_list = arcade.SpriteList()
+        self.sword_sprite = arcade.Sprite(scale=0.1)
+        self.sword_sprite.texture = self.sword_textures["down"]
+        self.sword_list.append(self.sword_sprite)
+        self.sword_swinging = False
+        self.sword_swing_progress = 0.0
+        self.sword_swing_speed = 5.0
+
+        self.other_sword_sprites = {}
+        self.other_sword_list = arcade.SpriteList()
+        self.other_sword_swings = {}  # pid -> [progress, direction]
+
+        # Player stats
+        self.guy_hp = 100
+        self.max_hp = 100
+        self.speed_boost_timer = 0
+        self.is_speed_boosted = False
+        self.shield_active = False
+        self.shield_timer = 0.0
+        self.cooldowns = {
+            "speed_boost": 0.0,
+            "life_boost": 0.0,
+            "shield": 0.0,
+        }
+        self.COOLDOWN_MAX = {
+            "speed_boost": 10.0,
+            "life_boost": 15.0,
+            "shield": 12.0,
+        }
+
+        # Monsters
+        self.monsters_list = arcade.SpriteList()
+        self.monster_sprites = {}  # mid -> sprite
+        self.monsters_pos = {}
 
         self.guy_x = 1700
         self.guy_y = 2100
         self.chat = ""
         self.send_chat_msg = False
-        self.guy_speed = 5
+        self.guy_speed = 5  # used with change_x/change_y + physics engine
         self.directions = {"left": False, "right": False, "up": False, "down": False}
-        self.hit_box_base_color = (0, 0, 0, 255)
-        self.hit_box_coll_color = (255, 0, 0, 255)
-        self.colliding = False
         self.collides_withplayer: arcade.Sprite | None = None
 
         sheet1 = arcade.load_spritesheet("graphics/guysheet1.png")
         texture_list = sheet1.get_texture_grid(size=(128, 128), columns=4, count=16)
 
-        # Define how fast the walk cycle should be (0.1 seconds per frame)
-        fd = 0.5
-
+        fd = 0.1
         d_frames = [arcade.TextureKeyframe(texture_list[i], duration=int(fd * 1000)) for i in range(0, 4)]
         l_frames = [arcade.TextureKeyframe(texture_list[i], duration=int(fd * 1000)) for i in range(4, 8)]
         r_frames = [arcade.TextureKeyframe(texture_list[i], duration=int(fd * 1000)) for i in range(8, 12)]
@@ -275,20 +468,18 @@ class GameView(arcade.View):
         self.camera = arcade.camera.Camera2D()
         self.last_direction = "down"
 
+    # -----------------------------------------------------------------
+    # Drawing
+    # -----------------------------------------------------------------
     def on_draw(self) -> None:
         self.camera.use()
         self.clear((255, 255, 255))
         self.overworld_map.sprite_lists["Ground"].draw()
         self.overworld_map.sprite_lists["Objects"].draw()
 
-        # Initialize storage for other player sprites if it doesn't exist
-        if not hasattr(self, "other_sprites"):
-            self.other_sprites = {}
-
-        for key, (pid, x, y, direction) in self.other_players_positions.items():
+        for key, (pid, x, y, direction, equipped) in self.other_players_positions.items():
             if pid == player_id:
-                continue  # skip yourself
-            # --- PART 1: DETERMINING THE ANIMATION ---
+                continue
             if direction == "left":
                 anim = self.lAnimation
             elif direction == "right":
@@ -307,28 +498,40 @@ class GameView(arcade.View):
                 self.player_list.append(sprite)
 
             sprite_info = self.other_sprites[pid]
-
-            # --- THE FIX: Change the sprite's direction ---
-            # This tells the sprite to actually switch textures to the new direction
             if anim and sprite_info["sprite"].animation != anim:
                 sprite_info["sprite"].animation = anim
-
-            # --- PART 2: DETERMINING THE SPEED ---
             if sprite_info["sprite"].position != (x, y):
                 sprite_info["sprite"].position = x, y
-                # This 0.01 is your speed control
-                sprite_info["sprite"].update_animation(0.01)
-            else:
-                sprite_info["sprite"].current_frame = 0
 
-        # WEAPON DRAWING
+        self.monsters_list.draw()
+        self.other_gun_list.draw()
+        self.other_sword_list.draw()
+        self.other_bullet_list.draw()
         self.bullet_list.draw()
         if self.gun_equipped:
-            self.gun_list.draw() # Changed to use SpriteList to avoid AttributeError
-
-        # Draw all players including yourself
+            self.gun_list.draw()
+        if self.sword_equipped:
+            self.sword_list.draw()
         self.player_list.draw()
 
+        # Shield visual
+        if self.shield_active:
+            arcade.draw_circle_outline(self.guy_x, self.guy_y, 75, arcade.color.CYAN, 3)
+            arcade.draw_circle_filled(self.guy_x, self.guy_y, 75, (0, 255, 255, 60))
+
+        # HP display
+        arcade.draw_text(
+            f"HP: {self.guy_hp}",
+            self.guy_x,
+            self.guy_y + 60,
+            arcade.color.RED,
+            font_size=12,
+            anchor_x="center"
+        )
+
+    # -----------------------------------------------------------------
+    # Input
+    # -----------------------------------------------------------------
     def on_key_press(self, symbol: int, modifiers: int) -> None:
         if symbol in (arcade.key.LEFT, arcade.key.A):
             self.directions["left"] = True
@@ -342,17 +545,104 @@ class GameView(arcade.View):
             self.chat = input("")
             self.send_chat_msg = True
 
-        # WEAPON KEYPRESS
+        # --- Skills ---
+        if symbol == arcade.key.KEY_1:
+            if self.cooldowns["life_boost"] <= 0:
+                self.guy_hp = min(self.max_hp, self.guy_hp + 20)
+                print(f"Used Life Boost! HP: {self.guy_hp}")
+                self.cooldowns["life_boost"] = self.COOLDOWN_MAX["life_boost"]
+                self.protocol.send_skill("life_boost")
+
+        if symbol == arcade.key.KEY_2:
+            if not self.is_speed_boosted and self.cooldowns["speed_boost"] <= 0:
+                self.guy_speed = 12  # ~720px/s at 60fps, equivalent to their 650 delta-time speed
+                self.speed_boost_timer = 4.0
+                self.is_speed_boosted = True
+                self.cooldowns["speed_boost"] = self.COOLDOWN_MAX["speed_boost"]
+                print("Speed Boost is on")
+                self.protocol.send_skill("speed_boost")
+
+        if symbol == arcade.key.KEY_3:
+            if not self.shield_active and self.cooldowns["shield"] <= 0:
+                self.shield_active = True
+                self.shield_timer = 7.0
+                self.cooldowns["shield"] = self.COOLDOWN_MAX["shield"]
+                print("Shield Activated!")
+                self.protocol.send_skill("shield")
+
+        # --- Weapons ---
         if symbol == arcade.key.T:
             self.gun_equipped = not self.gun_equipped
+            if self.gun_equipped:
+                self.sword_equipped = False
+            self.protocol.send_coordinates(
+                self.guy_sprite.center_x,
+                self.guy_sprite.center_y,
+                self.last_direction,
+                "gun" if self.gun_equipped else False
+            )
+        if symbol == arcade.key.Y:
+            self.sword_equipped = not self.sword_equipped
+            if self.sword_equipped:
+                self.gun_equipped = False
+                self.protocol.send_coordinates(
+                    self.guy_sprite.center_x,
+                    self.guy_sprite.center_y,
+                    self.last_direction,
+                    "sword"
+                )
+            else:
+                self.protocol.send_coordinates(
+                    self.guy_sprite.center_x,
+                    self.guy_sprite.center_y,
+                    self.last_direction,
+                    False
+                )
         if symbol == arcade.key.SPACE and self.gun_equipped:
             self.shoot_bullet()
+        if symbol == arcade.key.SPACE and self.sword_equipped and not self.sword_swinging:
+            self.sword_swinging = True
+            self.sword_swing_progress = 0.0
+            self.protocol.send_sword_swing(self.last_direction)
 
+    def on_key_release(self, symbol: int, modifiers: int) -> None:
+        if symbol in (arcade.key.LEFT, arcade.key.A):
+            self.directions["left"] = False
+        if symbol in (arcade.key.RIGHT, arcade.key.D):
+            self.directions["right"] = False
+        if symbol in (arcade.key.UP, arcade.key.W):
+            self.directions["up"] = False
+        if symbol in (arcade.key.DOWN, arcade.key.S):
+            self.directions["down"] = False
+
+    def anim_from_dir(self, direction):
+        if direction == "left":
+            return self.lAnimation
+        elif direction == "right":
+            return self.rAnimation
+        elif direction == "up":
+            return self.uAnimation
+        else:
+            return self.dAnimation
+
+    def get_direction(self):
+        if self.directions["left"]:
+            return "left"
+        if self.directions["right"]:
+            return "right"
+        if self.directions["up"]:
+            return "up"
+        if self.directions["down"]:
+            return "down"
+        return "none"
+
+    # -----------------------------------------------------------------
+    # Shooting
+    # -----------------------------------------------------------------
     def shoot_bullet(self):
         bullet = arcade.Sprite("graphics/gun/bullet.png", scale=0.3)
-        # Use the gun's position instead of the player's position
         bullet.position = self.gun_sprite.position
-
+        bullet.lifespan = 1.5
         bullet_speed = 10
         if self.last_direction == "up":
             bullet.change_y = bullet_speed
@@ -367,63 +657,150 @@ class GameView(arcade.View):
             bullet.change_x = bullet_speed
             bullet.angle = 0
         self.bullet_list.append(bullet)
+        self.protocol.send_bullet(self.gun_sprite.center_x, self.gun_sprite.center_y, self.last_direction)
 
-    def on_key_release(self, symbol: int, modifiers: int) -> None:
-        if symbol in (arcade.key.LEFT, arcade.key.A):
-            self.directions["left"] = False
-        if symbol in (arcade.key.RIGHT, arcade.key.D):
-            self.directions["right"] = False
-        if symbol in (arcade.key.UP, arcade.key.W):
-            self.directions["up"] = False
-        if symbol in (arcade.key.DOWN, arcade.key.S):
-            self.directions["down"] = False
+    # -----------------------------------------------------------------
+    # Network sync helpers
+    # -----------------------------------------------------------------
+    def _sync_other_guns(self, players_positions):
+        gun_offsets = {"up": (40, -10), "down": (-33, -40), "left": (-35, -16), "right": (35, -16)}
+        current_pids = {pid for _, (pid, x, y, d, equipped) in players_positions.items()}
 
-    def get_direction(self):
-        if self.directions["left"]:
-            return "left"
-        if self.directions["right"]:
-            return "right"
-        if self.directions["up"]:
-            return "up"
-        if self.directions["down"]:
-            return "down"
-        return "none"
+        for pid in list(self.other_gun_sprites.keys()):
+            if pid not in current_pids:
+                self.other_gun_list.remove(self.other_gun_sprites.pop(pid))
 
+        for key, (pid, x, y, direction, equipped) in players_positions.items():
+            if pid == player_id:
+                continue
+            if equipped != "gun":
+                if pid in self.other_gun_sprites:
+                    self.other_gun_list.remove(self.other_gun_sprites.pop(pid))
+                continue
+            if pid not in self.other_gun_sprites:
+                gun = arcade.Sprite(scale=0.3)
+                gun.texture = self.gun_textures["down"]
+                self.other_gun_sprites[pid] = gun
+                self.other_gun_list.append(gun)
+            gun = self.other_gun_sprites[pid]
+            gun.texture = self.gun_textures[direction]
+            ox, oy = gun_offsets.get(direction, (0, 0))
+            gun.position = (x + ox, y + oy)
+
+    def _sync_other_swords(self, players_positions, sword_swings, delta_time=0.0):
+        current_pids = {pid for _, (pid, x, y, d, equipped) in players_positions.items()}
+
+        for pid in list(self.other_sword_sprites.keys()):
+            if pid not in current_pids:
+                self.other_sword_list.remove(self.other_sword_sprites.pop(pid))
+                self.other_sword_swings.pop(pid, None)
+
+        for pid, swing_dir in sword_swings.items():
+            if pid not in self.other_sword_swings:
+                self.other_sword_swings[pid] = [0.0, swing_dir]
+
+        for key, (pid, x, y, direction, equipped) in players_positions.items():
+            if pid == player_id:
+                continue
+            if equipped != "sword":
+                if pid in self.other_sword_sprites:
+                    self.other_sword_list.remove(self.other_sword_sprites.pop(pid))
+                self.other_sword_swings.pop(pid, None)
+                continue
+            if pid not in self.other_sword_sprites:
+                sword = arcade.Sprite(scale=0.1)
+                sword.texture = self.sword_textures["down"]
+                self.other_sword_sprites[pid] = sword
+                self.other_sword_list.append(sword)
+
+            sword = self.other_sword_sprites[pid]
+
+            if pid in self.other_sword_swings:
+                self.other_sword_swings[pid][0] += self.sword_swing_speed * delta_time
+                if self.other_sword_swings[pid][0] >= 1.0:
+                    del self.other_sword_swings[pid]
+
+            is_swinging = pid in self.other_sword_swings
+            swing_progress = self.other_sword_swings[pid][0] if is_swinging else 0.0
+            swing_dir = self.other_sword_swings[pid][1] if is_swinging else direction
+
+            if swing_dir in ("left", "right"):
+                sword.texture = self.sword_textures["up"]
+                swing_sign = {"right": +1, "left": -1}
+                swing_deg = swing_sign[swing_dir] * swing_progress * 90
+                hx = x + (-20 if swing_dir == "left" else 20)
+                hy = y - 10
+                half_len = 9
+                rad = math.radians(swing_deg)
+                sword.position = (hx + -math.sin(rad) * half_len, hy + math.cos(rad) * half_len)
+                sword.angle = swing_deg
+            else:
+                render_dir = swing_dir if swing_dir in ("up", "down") else direction
+                if render_dir not in ("up", "down"):
+                    render_dir = "down"
+                sword.texture = self.sword_textures[render_dir]
+                swing_sign = {"up": -1, "down": -1}
+                swing_deg = swing_sign.get(render_dir, -1) * swing_progress * 90
+                blade_dir = {"up": (0, 1), "down": (0, -1)}
+                bdx, bdy = blade_dir[render_dir]
+                hx, hy = (x + 30, y + 10) if render_dir == "up" else (x - 25, y - 60)
+                half_len = 9
+                rad = math.radians(swing_deg)
+                cos_a, sin_a = math.cos(rad), math.sin(rad)
+                sword.position = (hx + (bdx * cos_a - bdy * sin_a) * half_len,
+                                  hy + (bdx * sin_a + bdy * cos_a) * half_len)
+                sword.angle = swing_deg
+
+    def _sync_bullets(self, server_bullets):
+        current_ids = set(server_bullets.keys())
+        for bid in set(self.other_bullet_sprites) - current_ids:
+            self.other_bullet_list.remove(self.other_bullet_sprites.pop(bid))
+        for bid, (pid, x, y, direction) in server_bullets.items():
+            if pid == player_id:
+                continue
+            if bid not in self.other_bullet_sprites:
+                sprite = arcade.Sprite("graphics/gun/bullet.png", scale=0.3)
+                sprite.angle = {1: 90, 2: 180, 3: -90}.get(direction, 0)
+                self.other_bullet_sprites[bid] = sprite
+                self.other_bullet_list.append(sprite)
+            self.other_bullet_sprites[bid].position = (x, y)
+
+    # -----------------------------------------------------------------
+    # Update
+    # -----------------------------------------------------------------
     def on_update(self, delta_time: float) -> None:
+        # --- Monster sync ---
+        self.monsters_pos = self.protocol.get_monsters()
+        current_ids = set(self.monsters_pos.keys())
+        existing_ids = set(self.monster_sprites.keys())
+        for mid in (existing_ids - current_ids):
+            sprite = self.monster_sprites.pop(mid)
+            sprite.remove_from_sprite_lists()
+        for mid, (x, y, direction) in self.monsters_pos.items():
+            if mid not in self.monster_sprites:
+                anim = self.anim_from_dir(direction)
+                sprite = arcade.TextureAnimationSprite(animation=anim, scale=1)
+                sprite.position = x, y
+                self.monster_sprites[mid] = sprite
+                self.monsters_list.append(sprite)
+            else:
+                sprite = self.monster_sprites[mid]
+                anim = self.anim_from_dir(direction)
+                if sprite.animation != anim:
+                    sprite.animation = anim
+                sprite.position = x, y
+        self.monsters_list.update_animation(delta_time)
+
+        # --- Movement ---
         self.guy_sprite.change_x = (self.directions['right'] - self.directions['left']) * self.guy_speed
         self.guy_sprite.change_y = (self.directions['up'] - self.directions['down']) * self.guy_speed
-
-        # This lets the engine handle the walls:
         self.collision_ig.update()
-
-        # This keeps your variables and camera synced to the "safe" position:
         self.guy_x, self.guy_y = self.guy_sprite.position
 
-        # Update player list animations
+        # --- Animations ---
         self.player_list.update_animation(delta_time)
 
-        self.bullet_list.update()
-
-        if self.gun_equipped:
-            # Set the texture based on direction
-            self.gun_sprite.texture = self.gun_textures[self.last_direction]
-
-            if self.last_direction == "up":
-                # Lower placement, left hand side, barrel facing away (up)
-                self.gun_sprite.position = (self.guy_x + 40, self.guy_y - 10)
-            elif self.last_direction == "down":
-                # Handle toward player, barrel facing down
-                self.gun_sprite.position = (self.guy_x - 33, self.guy_y - 40)
-            elif self.last_direction == "left":
-                # Barrel facing away from player (left), handle toward body
-                self.gun_sprite.position = (self.guy_x - 35, self.guy_y - 16)
-            elif self.last_direction == "right":
-                # Barrel facing away from player (right), handle toward body
-                self.gun_sprite.position = (self.guy_x + 35, self.guy_y - 16)
-
         moving = any(self.directions.values())
-
-        # Here we control the animation states
         if moving:
             new_animation = None
             if self.directions["left"]:
@@ -438,11 +815,8 @@ class GameView(arcade.View):
             elif self.directions["down"]:
                 new_animation = self.dAnimation
                 self.last_direction = "down"
-
             if new_animation and self.guy_sprite.animation != new_animation:
                 self.guy_sprite.animation = new_animation
-
-            self.guy_sprite.update_animation(delta_time)
         else:
             self.guy_sprite.current_frame = 0
             if self.last_direction == "left":
@@ -454,7 +828,119 @@ class GameView(arcade.View):
             elif self.last_direction == "down":
                 self.guy_sprite.animation = self.dAnimation
 
+        # --- Own bullets ---
+        self.bullet_list.update()
+        for bullet in list(self.bullet_list):
+            bullet.lifespan -= delta_time
+            if bullet.lifespan <= 0:
+                bullet.remove_from_sprite_lists()
+
+        # --- Gun position ---
+        if self.gun_equipped:
+            self.gun_sprite.texture = self.gun_textures[self.last_direction]
+            offsets = {"up": (40, -10), "down": (-33, -40), "left": (-35, -16), "right": (35, -16)}
+            ox, oy = offsets[self.last_direction]
+            self.gun_sprite.position = (self.guy_x + ox, self.guy_y + oy)
+
+        # --- Sword position and swing ---
+        if self.sword_equipped:
+            if self.sword_swinging:
+                self.sword_swing_progress += self.sword_swing_speed * delta_time
+                if self.sword_swing_progress >= 1.0:
+                    self.sword_swing_progress = 1.0
+                    self.sword_swinging = False
+            else:
+                self.sword_swing_progress = 0.0
+
+            if self.last_direction in ("left", "right"):
+                self.sword_sprite.texture = self.sword_textures["up"]
+                handle_pos = {
+                    "left":  (self.guy_x - 20, self.guy_y - 10),
+                    "right": (self.guy_x + 20, self.guy_y - 10),
+                }
+                hx, hy = handle_pos[self.last_direction]
+                half_len = 9
+                swing_sign = {"right": +1, "left": -1}
+                swing_deg = swing_sign[self.last_direction] * self.sword_swing_progress * 90
+                rad = math.radians(swing_deg)
+                cos_a, sin_a = math.cos(rad), math.sin(rad)
+                rbdx = -sin_a
+                rbdy = cos_a
+                self.sword_sprite.position = (hx + rbdx * half_len, hy + rbdy * half_len)
+                self.sword_sprite.angle = swing_deg
+            else:
+                self.sword_sprite.texture = self.sword_textures[self.last_direction]
+                handle_pos = {
+                    "up":   (self.guy_x + 30, self.guy_y + 10),
+                    "down": (self.guy_x - 25, self.guy_y - 60),
+                }
+                blade_dir = {
+                    "up":   (0,  1),
+                    "down": (0, -1),
+                }
+                swing_sign = {"up": -1, "down": -1}
+                half_len = 9
+                swing_deg = swing_sign[self.last_direction] * self.sword_swing_progress * 90
+                hx, hy = handle_pos[self.last_direction]
+                bdx, bdy = blade_dir[self.last_direction]
+                rad = math.radians(swing_deg)
+                cos_a, sin_a = math.cos(rad), math.sin(rad)
+                rbdx = bdx * cos_a - bdy * sin_a
+                rbdy = bdx * sin_a + bdy * cos_a
+                self.sword_sprite.position = (hx + rbdx * half_len, hy + rbdy * half_len)
+                self.sword_sprite.angle = swing_deg
+
+        # --- Shield timer ---
+        if self.shield_active:
+            self.shield_timer -= delta_time
+            if self.shield_timer <= 0:
+                self.shield_active = False
+                print("Shield is over.")
+
+        # --- Speed boost timer ---
+        if self.speed_boost_timer > 0:
+            self.speed_boost_timer -= delta_time
+            if self.speed_boost_timer <= 0:
+                self.guy_speed = 5
+                self.is_speed_boosted = False
+                print("Speed Boost ended.")
+
+        # --- Cooldown timers ---
+        for skill in self.cooldowns:
+            if self.cooldowns[skill] > 0:
+                self.cooldowns[skill] -= delta_time
+                if self.cooldowns[skill] < 0:
+                    self.cooldowns[skill] = 0
+
+        # --- Sync bullets and weapons from server ---
+        self._sync_bullets(self.protocol.get_bullets())
+        self._sync_other_guns(self.other_players_positions)
+        self._sync_other_swords(self.other_players_positions, self.protocol.get_sword_swings(), delta_time)
+
+        # --- Camera ---
         self.camera.position = self.guy_x, self.guy_y
+
+    def add_item(self, item):
+        for i in range(5):
+            if inventory[i] == 0:
+                inventory[i] = item
+                self.protocol.send_inventory_action(1, i, GameView.ITEM_IDS[item])
+                return i
+        return False
+
+    def remove_item(self, slot):
+        if 0 <= slot < 5 and inventory[slot] != 0:
+            inventory[slot] = 0
+            self.protocol.send_inventory_action(2, slot)
+            return True
+        return False
+
+    def replace_item(self, slot1, slot2):
+        if 0 <= slot1 < 5 and 0 <= slot2 < 5:
+            inventory[slot1], inventory[slot2] = inventory[slot2], inventory[slot1]
+            self.protocol.send_inventory_action(action=3, slot1=slot1, slot2_or_item=slot2)
+            return True
+        return False
 
 
 async def main():
@@ -472,41 +958,40 @@ async def main():
             while root.winfo_exists():
                 root.update_idletasks()
                 root.update()
-                await asyncio.sleep(0.01)
+                await asyncio.sleep(0.016)
         except tk.TclError:
             pass
-            window = arcade.Window(title="hapoel zona", fullscreen=False)
-            game_view = GameView()
-            window.show_view(game_view)
-            last_time = time.perf_counter()
-            net_timer = 0.0
 
+        window = arcade.Window(title="hapoel zona", fullscreen=False)
+        game_view = GameView(protocol)
+        window.show_view(game_view)
+
+        last_time = time.perf_counter()
+        net_timer = 0.0
         while not window.has_exit:
-            target_dt = 1 / 60
-            current_time = time.perf_counter()
-            dt = current_time - last_time
-            last_time = current_time
+            now = time.perf_counter()
+            dt = now - last_time
+            last_time = now
 
             window.dispatch_events()
             game_view.on_update(dt)
 
-            # Get latest positions from server
             game_view.other_players_positions = protocol.get_players()
 
             window.clear()
-            # 1. We pass 'dt' to the draw function
             game_view.on_draw()
             window.flip()
 
-            # --- NETWORKING & MOVEMENT LINE ---
+            # --- Networking ---
             net_timer += dt
-            moving = any(game_view.directions.values())  # use game_view, not self
-            if net_timer >= 0.05 and moving:  # send to server only if moving
+            moving = any(game_view.directions.values())
+            if net_timer >= 0.05 and moving:
                 direction = game_view.get_direction()
                 protocol.send_coordinates(
                     game_view.guy_sprite.center_x,
                     game_view.guy_sprite.center_y,
-                    direction
+                    direction,
+                    "gun" if game_view.gun_equipped else ("sword" if game_view.sword_equipped else False)
                 )
                 net_timer = 0.0
 
@@ -514,12 +999,8 @@ async def main():
                 protocol.send_chat(game_view.chat)
                 game_view.send_chat_msg = False
 
-            frame_time = time.perf_counter() - current_time
-            sleep_time = target_dt - frame_time
-            if sleep_time > 0:
-                await asyncio.sleep(sleep_time)
-            else:
-                await asyncio.sleep(0)
+            elapsed = time.perf_counter() - now
+            await asyncio.sleep(max(1 / 60 - elapsed, 0.004))
 
 
 if __name__ == "__main__":
