@@ -14,15 +14,23 @@ def create_db():
 
 def add_player(username, password, x=1700, y=2100):
     conn = sqlite3.connect(DB_PATH, timeout=5)
-
-    cursor = conn.cursor()
-    cursor.execute(
+    cur = conn.cursor()
+    cur.execute(
         "INSERT INTO players (username, password, x, y) VALUES (?, ?, ?, ?)",
         (username, password, x, y)
     )
+
+    player_id = cur.lastrowid
+
+    # create empty inventory
+    cur.execute("""
+        INSERT INTO inventory (player_id, slot1, slot2, slot3, slot4, slot5)
+        VALUES (?, 0, 0, 0, 0, 0)
+    """, (player_id,))
+
     conn.commit()
-    player_id = cursor.lastrowid
     conn.close()
+
     return player_id
 
 def change_player_place(player_id,x,y):

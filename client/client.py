@@ -11,11 +11,11 @@ TITLE_FONT = ("Arial", 24, "bold")
 player_id: int
 
 inventory = {
-    0: None,
-    1: None,
-    2: None,
-    3: None,
-    4: None,
+    0: 0,
+    1: 0,
+    2: 0,
+    3: 0,
+    4: 0,
 }
 
 def print_inventory():
@@ -222,7 +222,7 @@ class GameClient(QuicConnectionProtocol):
         else:
             direction = 4
         # Pack x, y, direction as binary
-        packed_data = struct.pack("!hhB", int(x), int(y), int(direction))  # 2 bytes x, 2 bytes y, 1 byte direction
+        packed_data = struct.pack("!iiB", int(x), int(y), int(direction))  # 2 bytes x, 2 bytes y, 1 byte direction
         # Prepend the ASCII "move " (5 bytes)
         msg = b"move " + packed_data
         self._quic.send_stream_data(stream_id, msg, end_stream=True)
@@ -593,7 +593,7 @@ class GameView(arcade.View):
 
     def add_item(self, item):
         for i in range(5):
-            if inventory[i] is None:
+            if inventory[i] == 0:
                 inventory[i] = item
                 self.protocol.send_inventory_action(1, i, GameView.ITEM_IDS[item])
                 return i
@@ -601,7 +601,7 @@ class GameView(arcade.View):
 
     def remove_item(self, slot):
         if 0 <= slot < 5 and inventory[slot] is not None:
-            inventory[slot] = None
+            inventory[slot] = 0
             self.protocol.send_inventory_action(2, slot)
             return True
         return False

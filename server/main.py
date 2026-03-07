@@ -52,26 +52,26 @@ class Player:
         self.x = 1700
         self.y = 2100
         self.direction = 3
-        self.inventory = [None] * 5
+        self.inventory = [0] * 5
         self.skill_cooldowns = {"speed_boost": 0, "life_boost": 0, "shield": 0}
         self.speed_boost_end = 0
 
     def add_item(self, item):
         for i in range(5):
-            if self.inventory[i] is None:
+            if self.inventory[i] == 0:
                 self.inventory[i] = item
                 return i
         return False
 
     def remove_item(self, slt_num):
         if 0 <= slt_num < 5:
-            self.inventory[slt_num] = None
+            self.inventory[slt_num] = 0
             return True
         return False
 
     def replace_item(self, slt_num, new_slt):
         if 0 <= slt_num < 5 and 0 <= new_slt < 5:
-            if self.inventory[slt_num] is None and self.inventory[new_slt] is None:
+            if self.inventory[slt_num] == 0 and self.inventory[new_slt] == 0:
                 return False  # nothing to swap
             self.inventory[slt_num], self.inventory[new_slt] = self.inventory[new_slt], self.inventory[slt_num]
             return True
@@ -175,9 +175,9 @@ class GameServer(QuicConnectionProtocol):
 
             elif data.startswith(b"move "):
                 payload = data[5:]
-                if len(payload) != 5:
+                if len(payload) != struct.calcsize("!iiB"):
                     return
-                x, y, direction = struct.unpack("!HHB", payload)
+                x, y, direction = struct.unpack("!iiB", payload)
                 p = players.get(self)
                 if not p:
                     return
@@ -219,10 +219,9 @@ class GameServer(QuicConnectionProtocol):
         data = ";".join(
             f"{p.id} {p.x} {p.y} {p.direction}"
             for p in players.all()
-            if p.id is not None
+            if p.id is not None  # only logged-in
         ).encode()
-        for client in connected_clients:
-            client.send_packet(data)
+        GameServer.send_packet(data)
 
     @staticmethod
     def send_packet(data):
