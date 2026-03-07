@@ -55,9 +55,7 @@ class Players:
     def id_exists(self, pid):
         return any(p.id == pid for p in self._players.values())
 
-
 players = Players()
-
 
 class Player:
     def __init__(self, player_id):
@@ -93,7 +91,6 @@ class Player:
 
     def print_inventory(self):
         print("inventory is:", self.inventory, flush=True)
-
 
 class GameServer(QuicConnectionProtocol):
     def connection_made(self, transport):
@@ -377,7 +374,6 @@ class GameServer(QuicConnectionProtocol):
         for client in connected_clients:
             client.transmit()
 
-
 async def main():
     async def tick_loop():
         while True:
@@ -408,7 +404,6 @@ async def main():
     asyncio.create_task(tick_loop())
 
     await asyncio.get_event_loop().create_future()
-
 
 if __name__ == "__main__":
     create_db()

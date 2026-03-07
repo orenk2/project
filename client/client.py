@@ -40,7 +40,6 @@ inventory = {
     4: 0,
 }
 
-
 def print_inventory():
     print("inventory is:")
     for i in range(5):
@@ -49,31 +48,25 @@ def print_inventory():
         else:
             print(f"slot number {i} is empty")
 
-
 def play_gun_sound():
     gun_sound = arcade.load_sound("sounds/voice.wav")
     arcade.play_sound(gun_sound, volume=1.0)
 
-
 def on_close():
     pass
-
 
 def clear_window(window):
     for widget in window.winfo_children():
         widget.destroy()
 
-
 def to_game_pressed():
     root.quit()
     root.destroy()
-
 
 def log_in_submit(self):
     username = username_box.get()
     password = password_box.get()
     self.send_login(username, password)
-
 
 def sign_up_submit(self):
     result = tk.Label(root)
@@ -82,7 +75,6 @@ def sign_up_submit(self):
     password = password_box.get()
     confirm_password = confirm_password_box.get()
     self.send_signup(username, password, confirm_password)
-
 
 def sign_up_screen(self):
     global username_box, password_box, confirm_password_box
@@ -103,7 +95,6 @@ def sign_up_screen(self):
     log_in_button = tk.Button(root, text="to log in", command=lambda: log_in_screen(self))
     log_in_button.grid(row=9, column=2, padx=30, pady=15)
 
-
 def log_in_screen(self):
     clear_window(root)
     tk.Label(root).grid(row=0, column=0, padx=30, pady=20)
@@ -120,7 +111,6 @@ def log_in_screen(self):
     password_box.grid(row=4, column=2)
     submit_button = tk.Button(root, text="submit", command=lambda: log_in_submit(self))
     submit_button.grid(row=6, column=2, padx=15, pady=15)
-
 
 class GameClient(QuicConnectionProtocol):
     def __init__(self, *args, **kwargs):
@@ -354,7 +344,6 @@ class GameClient(QuicConnectionProtocol):
 
     def get_monsters(self):
         return self.monsters_pos
-
 
 class GameView(arcade.View):
     ITEM_IDS = {
@@ -943,7 +932,6 @@ class GameView(arcade.View):
             return True
         return False
 
-
 async def main():
     config = QuicConfiguration(is_client=True)
     config.verify_mode = False
@@ -1002,7 +990,6 @@ async def main():
 
             elapsed = time.perf_counter() - now
             await asyncio.sleep(max(1 / 60 - elapsed, 0.004))
-
 
 if __name__ == "__main__":
     try:
