@@ -15,10 +15,11 @@ import asyncio
 import signal
 
 # Suppress SIGTRAP from macOS AppKit state restoration (harmless on non-macOS)
-try:
-    signal.signal(signal.SIGTRAP, signal.SIG_IGN)
-except (OSError, ValueError):
-    pass
+if hasattr(signal, "SIGTRAP"):
+    try:
+        signal.signal(signal.SIGTRAP, signal.SIG_IGN)
+    except (OSError, ValueError):
+        pass
 
 from aioquic.asyncio import connect, QuicConnectionProtocol
 from aioquic.quic.configuration import QuicConfiguration
