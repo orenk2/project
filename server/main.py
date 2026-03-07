@@ -7,9 +7,10 @@ from aioquic.quic.configuration import QuicConfiguration
 from aioquic.quic.events import StreamDataReceived
 from aioquic.quic.events import ConnectionTerminated
 from db.db import create_db
-from db.db import Add_player
+from db.db import add_player
 from db.db import get_player_id # (username,password)
 from db.db import existing_user # (username)
+from db.db import load_inventory
 import struct
 import math
 
@@ -126,6 +127,7 @@ class GameServer(QuicConnectionProtocol):
                     got_in = False
                 if got_in:
                     players.get(self).id = new_id
+                    players.get(self).inventory = load_inventory(new_id)
                 msg = f"login {got_in} {new_id}".encode()
                 self._quic.send_stream_data(event.stream_id, msg, end_stream=False)
                 self.transmit()
@@ -146,7 +148,7 @@ class GameServer(QuicConnectionProtocol):
                 self._quic.send_stream_data(event.stream_id, msg, end_stream=False)
                 self.transmit()
                 if confirmed:
-                    player_new_id = Add_player(username, password)
+                    player_new_id = add_player(username, password)
                     print("New player:", player_new_id)
 
             elif data.startswith(b"skill "):
@@ -243,7 +245,7 @@ class GameServer(QuicConnectionProtocol):
             closest_dx = 0
             closest_dy = 0
 
-            # Find closest player using Player class
+            # Find the closest player using Player class
             for p in active_players:
                 dx = p.x - xm
                 dy = p.y - ym

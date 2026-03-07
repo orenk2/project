@@ -12,7 +12,7 @@ def create_db():
     conn.close()
     print("Database created and schema applied!")
 
-def Add_player(username, password, x=1700.0, y=2100.0):
+def add_player(username, password, x=1700, y=2100):
     conn = sqlite3.connect(DB_PATH, timeout=5)
 
     cursor = conn.cursor()
@@ -83,6 +83,37 @@ def existing_user(username):
     conn.close()
 
     return result
+
+def save_inventory(player_id, items):
+    conn = sqlite3.connect(DB_PATH)
+    cur = conn.cursor()
+
+    cur.execute("""
+        UPDATE inventory
+        SET slot1=?, slot2=?, slot3=?, slot4=?, slot5=?
+        WHERE player_id=?
+    """, (*items, player_id))
+
+    conn.commit()
+    conn.close()
+
+def load_inventory(player_id):
+    conn = sqlite3.connect(DB_PATH)
+    cur = conn.cursor()
+
+    cur.execute("""
+        SELECT slot1, slot2, slot3, slot4, slot5
+        FROM inventory
+        WHERE player_id=?
+    """, (player_id,))
+
+    row = cur.fetchone()
+    conn.close()
+
+    if row:
+        return list(row)
+
+    return [0,0,0,0,0]
 
 # Paths
 DB_PATH = Path(__file__).parent / "game.db"

@@ -1,7 +1,17 @@
 CREATE TABLE IF NOT EXISTS players (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,  -- unique player ID
-    username REAL NOT NULL,
-    password REAL NOT NULL,
-    x REAL NOT NULL,                       -- position X
-    y REAL NOT NULL                       -- position Y
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT NOT NULL,
+    password TEXT NOT NULL,
+    x INTEGER NOT NULL,
+    y INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS inventory (
+    player_id INTEGER PRIMARY KEY,
+    slot1 INTEGER,
+    slot2 INTEGER,
+    slot3 INTEGER,
+    slot4 INTEGER,
+    slot5 INTEGER,
+    FOREIGN KEY(player_id) REFERENCES players(id)
 );
