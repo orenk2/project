@@ -7,9 +7,10 @@ from aioquic.quic.configuration import QuicConfiguration
 from aioquic.quic.events import StreamDataReceived
 from aioquic.quic.events import ConnectionTerminated
 from db.db import create_db
-from db.db import Add_player
+from db.db import add_player
 from db.db import get_player_id # (username,password)
 from db.db import existing_user # (username)
+from db.db import load_inventory
 import struct
 import math
 
@@ -51,26 +52,26 @@ class Player:
         self.x = 1700
         self.y = 2100
         self.direction = 3
-        self.inventory = [None] * 5
+        self.inventory = [0] * 5
         self.skill_cooldowns = {"speed_boost": 0, "life_boost": 0, "shield": 0}
         self.speed_boost_end = 0
 
     def add_item(self, item):
         for i in range(5):
-            if self.inventory[i] is None:
+            if self.inventory[i] == 0:
                 self.inventory[i] = item
                 return i
         return False
 
     def remove_item(self, slt_num):
         if 0 <= slt_num < 5:
-            self.inventory[slt_num] = None
+            self.inventory[slt_num] = 0
             return True
         return False
 
     def replace_item(self, slt_num, new_slt):
         if 0 <= slt_num < 5 and 0 <= new_slt < 5:
-            if self.inventory[slt_num] is None and self.inventory[new_slt] is None:
+            if self.inventory[slt_num] == 0 and self.inventory[new_slt] == 0:
                 return False  # nothing to swap
             self.inventory[slt_num], self.inventory[new_slt] = self.inventory[new_slt], self.inventory[slt_num]
             return True
@@ -126,6 +127,7 @@ class GameServer(QuicConnectionProtocol):
                     got_in = False
                 if got_in:
                     players.get(self).id = new_id
+                    players.get(self).inventory = load_inventory(new_id)
                 msg = f"login {got_in} {new_id}".encode()
                 self._quic.send_stream_data(event.stream_id, msg, end_stream=False)
                 self.transmit()
@@ -146,7 +148,7 @@ class GameServer(QuicConnectionProtocol):
                 self._quic.send_stream_data(event.stream_id, msg, end_stream=False)
                 self.transmit()
                 if confirmed:
-                    player_new_id = Add_player(username, password)
+                    player_new_id = add_player(username, password)
                     print("New player:", player_new_id)
 
             elif data.startswith(b"skill "):
@@ -173,9 +175,9 @@ class GameServer(QuicConnectionProtocol):
 
             elif data.startswith(b"move "):
                 payload = data[5:]
-                if len(payload) != 5:
+                if len(payload) != struct.calcsize("!iiB"):
                     return
-                x, y, direction = struct.unpack("!HHB", payload)
+                x, y, direction = struct.unpack("!iiB", payload)
                 p = players.get(self)
                 if not p:
                     return
@@ -217,10 +219,9 @@ class GameServer(QuicConnectionProtocol):
         data = ";".join(
             f"{p.id} {p.x} {p.y} {p.direction}"
             for p in players.all()
-            if p.id is not None
+            if p.id is not None  # only logged-in
         ).encode()
-        for client in connected_clients:
-            client.send_packet(data)
+        GameServer.send_packet(data)
 
     @staticmethod
     def send_packet(data):
@@ -243,7 +244,7 @@ class GameServer(QuicConnectionProtocol):
             closest_dx = 0
             closest_dy = 0
 
-            # Find closest player using Player class
+            # Find the closest player using Player class
             for p in active_players:
                 dx = p.x - xm
                 dy = p.y - ym
