@@ -111,6 +111,7 @@ class GameClient(QuicConnectionProtocol):
         # UI-related
         self.username = None
         self.player_id = None
+        self.inbox_chat = []
 
     def quic_event_received(self, event):
         if not isinstance(event, StreamDataReceived):
@@ -163,7 +164,8 @@ class GameClient(QuicConnectionProtocol):
 
         if msg[0] == "chat":
             joined = "".join(msg[1:])
-            print(joined)
+            self.inbox_chat.append(joined)  # NEW: store for UI
+            print(joined)  # optional: keep console print
             return
 
         if msg[0] == "monst_pos":
@@ -202,14 +204,15 @@ class GameClient(QuicConnectionProtocol):
             if not p.strip():
                 continue
             parts = p.split()
-            if len(parts) != 5:
+            if len(parts) != 6:
                 continue
 
-            pid_str, username, x_str, y_str, direction_str = parts
+            pid_str, username, x_str, y_str, direction_str, hp_str = parts
             pid = int(pid_str)
             x = int(x_str)
             y = int(y_str)
             direction = int(direction_str)
+            hp = int(hp_str)
 
             if direction == 1:
                 direction = "up"
@@ -220,7 +223,7 @@ class GameClient(QuicConnectionProtocol):
             else:
                 direction = "right"
 
-            new_players_positions[pid] = (username, x, y, direction)
+            new_players_positions[pid] = (username, x, y, direction, hp)
 
         self.players_positions = new_players_positions
         self.players = list(new_players_positions.keys())
@@ -370,15 +373,21 @@ class GameView(arcade.View):
         self.selected_inventory_index = None
         self.selected_player_id = None
         self._players_row_rects = []
+        self._world_player_hitboxes = []  # list of dicts: {pid,left,right,bottom,top}
+        # Click areas for players in the WORLD (in screen coords)
 
         self.my_pid = getattr(self.protocol, "player_id", None)
         self.my_username = getattr(self.protocol, "username", None)
 
         self.inspect_rect = {"left": 20, "bottom": 240, "width": 320, "height": 110}
 
+        self.DARK_PINK = (180, 20, 100)
+        self.PANEL_PINK = (255, 105, 180, 180)
+        self.PINK_BG = (255, 160, 200, 180)  # background pink (with alpha)
+
     # ---------- UI ----------
     def draw_ui(self):
-        arcade.draw_text(f"HP: {self.guy_hp}", 20, self.window.height - 40, arcade.color.WHITE, 18)
+        arcade.draw_text(f"HP: {self.guy_hp}", 20, self.window.height - 40, self.DARK_PINK, 18)
 
         self.draw_bottom_buttons()
 
@@ -390,6 +399,7 @@ class GameView(arcade.View):
             self._draw_players_panel()
 
         self._draw_inspect_card()
+        self._draw_skill_cooldowns_ui()
 
     def draw_bottom_buttons(self):
         bottom_y = 35
@@ -406,15 +416,68 @@ class GameView(arcade.View):
             bottom = bottom_y
             top = bottom_y + h
 
-            arcade.draw_lrbt_rectangle_filled(left, right, bottom, top, (0, 0, 0, 160))
+            arcade.draw_lrbt_rectangle_filled(left, right, bottom, top, self.PINK_BG)
 
-            if self.active_panel == key:
-                arcade.draw_lrbt_rectangle_outline(left, right, bottom, top, arcade.color.YELLOW, 2)
+            border_color = self.DARK_PINK if self.active_panel == key else arcade.color.WHITE
+            arcade.draw_lrbt_rectangle_outline(left, right, bottom, top, border_color, 2)
 
-            arcade.draw_text(label, left + 20, bottom + 10, arcade.color.WHITE, 14)
+            arcade.draw_text(label, left + 20, bottom + 10, self.DARK_PINK, 14)
 
             self._ui_buttons.append({"key": key, "left": left, "right": right, "bottom": bottom, "top": top})
             x += w + 20
+
+    def _darker(self, color, factor=0.55):
+        """Return a darker version of an RGB(A) color."""
+        r, g, b = color[:3]
+        return (int(r * factor), int(g * factor), int(b * factor))
+
+    def _draw_skill_cooldowns_ui(self):
+        w = 170
+        h = 42
+        gap = 10
+        start_x = self.window.width - w - 20
+        start_y = 20
+
+        panels = [
+            ("life_boost", "1 - life boost", (200, 0, 0)),  # red
+            ("speed_boost", "2 - speed boost", (120, 0, 180)),  # purple
+            ("shield", "3 - shield", (0, 80, 200)),  # blue
+        ]
+
+        for i, (skill, label, color) in enumerate(panels):
+            x1 = start_x
+            y1 = start_y + i * (h + gap)
+            x2 = x1 + w
+            y2 = y1 + h
+
+            cd_left = float(self.cooldowns.get(skill, 0.0))
+            ready = cd_left <= 0.0
+
+            # Panel bg + border
+            alpha = 220 if ready else 120
+            arcade.draw_lrbt_rectangle_filled(x1, x2, y1, y2, (*color, alpha))
+            arcade.draw_lrbt_rectangle_outline(x1, x2, y1, y2, arcade.color.WHITE, 2)
+
+            # Label text
+            arcade.draw_text(
+                label,
+                x1 + 10,
+                y1 + 12,
+                arcade.color.WHITE,
+                14
+            )
+
+            # Cooldown time (darker version of the panel color)
+            if not ready:
+                time_color = self._darker(color, 0.7)
+                arcade.draw_text(
+                    f"{cd_left:.1f}s",
+                    x2 - 10,
+                    y1 + 12,
+                    time_color,
+                    14,
+                    anchor_x="right"
+                )
 
     def _draw_panel_box(self, rect: dict, title: str):
         left = rect["left"]
@@ -422,17 +485,37 @@ class GameView(arcade.View):
         right = left + rect["width"]
         top = bottom + rect["height"]
 
-        arcade.draw_lrbt_rectangle_filled(left, right, bottom, top, (0, 0, 0, 180))
-        arcade.draw_lrbt_rectangle_outline(left, right, bottom, top, arcade.color.WHITE, 2)
-        arcade.draw_text(title, left + 12, top - 28, arcade.color.WHITE, 14)
+        PANEL_PINK = (255, 105, 180, 180)  # RGBA
+        arcade.draw_lrbt_rectangle_filled(left, right, bottom, top, PANEL_PINK)
 
+        # White border for now (we will upgrade in step 6)
+        arcade.draw_lrbt_rectangle_outline(left, right, bottom, top, arcade.color.WHITE, 2)
+
+        # Panel title stays white
+        arcade.draw_text(title, left + 12, top - 28, arcade.color.WHITE, 14)
     def _draw_chat_panel(self):
         rect = self.chat_panel_rect
         self._draw_panel_box(rect, "Chat")
 
         y = rect["bottom"] + rect["height"] - 55
         for line in self.chat_lines[-8:]:
-            arcade.draw_text(line, rect["left"] + 12, y, arcade.color.WHITE, 12)
+            x0 = rect["left"] + 12
+
+            # Split "name: message"
+            if ": " in line:
+                name_part, msg_part = line.split(": ", 1)
+                name_text = f"{name_part}: "  # keep ": " at the end
+            else:
+                name_text = ""
+                msg_part = line
+
+            # Draw name in white
+            arcade.draw_text(name_text, x0, y, arcade.color.WHITE, 12)
+
+            # Draw message after the name (same line)
+            name_width = arcade.Text(name_text, x0, y, arcade.color.WHITE, 12).content_width
+            arcade.draw_text(msg_part, x0 + name_width, y, self.DARK_PINK, 12)
+
             y -= 18
 
         input_y = rect["bottom"] + 12
@@ -440,7 +523,7 @@ class GameView(arcade.View):
             f"> {self.chat_input}" + ("|" if self.typing_chat else ""),
             rect["left"] + 12,
             input_y,
-            arcade.color.LIGHT_GRAY,
+            self.DARK_PINK,
             12
         )
 
@@ -462,20 +545,20 @@ class GameView(arcade.View):
             slot_right = slot_left + slot_w
             slot_bottom = slot_top - slot_h
 
-            arcade.draw_lrbt_rectangle_filled(slot_left, slot_right, slot_bottom, slot_top, (30, 30, 30, 200))
+            arcade.draw_lrbt_rectangle_filled(slot_left, slot_right, slot_bottom, slot_top, (*self.DARK_PINK, 180))
 
-            outline = arcade.color.YELLOW if self.selected_inventory_index == i else arcade.color.WHITE
+            outline = self.DARK_PINK if self.selected_inventory_index == i else arcade.color.WHITE
             arcade.draw_lrbt_rectangle_outline(slot_left, slot_right, slot_bottom, slot_top, outline, 2)
 
             item = inventory.get(i)
             if item:
-                arcade.draw_text(str(item), slot_left + 6, slot_bottom + 22, arcade.color.WHITE, 10)
+                arcade.draw_text(str(item), slot_left + 6, slot_bottom + 22, self.DARK_PINK, 10)
 
             self._inventory_slot_rects.append(
                 {"idx": i, "left": slot_left, "right": slot_right, "bottom": slot_bottom, "top": slot_top}
             )
 
-        arcade.draw_text("Click a slot to select", rect["left"] + 12, rect["bottom"] + 12, arcade.color.LIGHT_GRAY, 12)
+        arcade.draw_text("Click a slot to select", rect["left"] + 12, rect["bottom"] + 12, self.DARK_PINK, 12)
 
     def _draw_players_panel(self):
         rect = self.players_panel_rect
@@ -487,15 +570,15 @@ class GameView(arcade.View):
 
         self._players_row_rects = []
 
-        arcade.draw_text("Click a player to select", left + 12, top - 55, arcade.color.LIGHT_GRAY, 12)
-
+        arcade.draw_text("Click a player to select", left + 12, top - 55, self.DARK_PINK, 12)
         if self.my_username and self.my_pid is not None:
             arcade.draw_text(f"You: {self.my_username} (id {self.my_pid})", left + 12, top - 80,
-                             arcade.color.YELLOW, 12)
+                             self.DARK_PINK, 12)
 
         players_list = []
         for pid, data in self.other_players_positions.items():
-            username, x, y_pos, direction = data
+            username, x, y_pos, direction = data[:4]
+            hp = data[4] if len(data) > 4 else None  # optional, for later
             if self.my_pid is not None and pid == self.my_pid:
                 continue
             players_list.append((pid, username))
@@ -503,7 +586,7 @@ class GameView(arcade.View):
         players_list.sort(key=lambda t: str(t[0]))
 
         id_total = 1 if (self.my_pid is not None) else 0
-        arcade.draw_text(f"Online: {len(players_list) + id_total}", left + 12, top - 100, arcade.color.LIGHT_GRAY, 12)
+        arcade.draw_text(f"Online: {len(players_list) + id_total}", left + 12, top - 100, self.DARK_PINK, 12)
 
         row_h = 22
         start_y = top - 125
@@ -515,7 +598,7 @@ class GameView(arcade.View):
 
             if self.selected_player_id == pid:
                 arcade.draw_lrbt_rectangle_filled(
-                    left + 10, left + rect["width"] - 10, row_bottom, row_top, (60, 60, 0, 180)
+                    left + 10, left + rect["width"] - 10, row_bottom, row_top, (*self.DARK_PINK, 180)
                 )
 
             arcade.draw_text(f"{username} (id {pid})", left + 14, row_bottom + 4, arcade.color.WHITE, 12)
@@ -539,21 +622,36 @@ class GameView(arcade.View):
         left, bottom = r["left"], r["bottom"]
         right, top = left + r["width"], bottom + r["height"]
 
-        arcade.draw_lrbt_rectangle_filled(left, right, bottom, top, (0, 0, 0, 180))
+        arcade.draw_lrbt_rectangle_filled(left, right, bottom, top, self.PINK_BG)
         arcade.draw_lrbt_rectangle_outline(left, right, bottom, top, arcade.color.WHITE, 2)
 
         arcade.draw_text("Selected Player", left + 12, top - 28, arcade.color.WHITE, 14)
-        arcade.draw_text(f"ID: {self.selected_player_id}", left + 12, top - 52, arcade.color.WHITE, 12)
+        arcade.draw_text(f"ID: {self.selected_player_id}", left + 12, top - 52, self.DARK_PINK, 12)
 
+        # Read selected player data from the latest snapshot
         username = None
+        hp = None
+
         if self.selected_player_id in self.other_players_positions:
-            username = self.other_players_positions[self.selected_player_id][0]
+            data = self.other_players_positions[self.selected_player_id]
 
+            # Expected: (username, x, y, direction, hp)
+            if len(data) >= 5:
+                username, _, _, _, hp = data
+            elif len(data) >= 1:
+                username = data[0]
+
+        # Draw name
         if username:
-            arcade.draw_text(f"Name: {username}", left + 12, top - 72, arcade.color.LIGHT_GRAY, 12)
+            arcade.draw_text(f"Name: {username}", left + 12, top - 72, self.DARK_PINK, 12)
         else:
-            arcade.draw_text("Name: (unknown)", left + 12, top - 72, arcade.color.LIGHT_GRAY, 12)
+            arcade.draw_text("Name: (unknown)", left + 12, top - 72, self.DARK_PINK, 12)
 
+        # Draw HP
+        if hp is not None:
+            arcade.draw_text(f"HP: {hp}", left + 12, top - 92, self.DARK_PINK, 12)
+        else:
+            arcade.draw_text("HP: (unknown)", left + 12, top - 92, self.DARK_PINK, 12)
     # ---------- World ----------
     def anim_from_dir(self, direction):
         if direction == "left":
@@ -584,7 +682,14 @@ class GameView(arcade.View):
         if not hasattr(self, "other_sprites"):
             self.other_sprites = {}
 
-        for pid, (username, x, y, direction) in self.other_players_positions.items():
+        self._world_player_hitboxes = [] # Reset world click hitboxes every frame
+
+        # Reset world click hitboxes every frame
+        self._world_player_hitboxes = []
+
+        for pid, data in self.other_players_positions.items():
+            username, x, y, direction = data[:4]
+
             if self.my_pid is not None and pid == self.my_pid:
                 continue
 
@@ -606,6 +711,21 @@ class GameView(arcade.View):
             else:
                 sprite.current_frame = 0
 
+            # --- World -> Screen hitbox for mouse clicks (always) ---
+            screen_x = x - self.camera.position[0] + (self.window.width / 2)
+            screen_y = y - self.camera.position[1] + (self.window.height / 2)
+
+            half_w = 64
+            half_h = 64
+
+            self._world_player_hitboxes.append({
+                "pid": pid,
+                "left": screen_x - half_w,
+                "right": screen_x + half_w,
+                "bottom": screen_y - half_h,
+                "top": screen_y + half_h
+            })
+
         self.monsters_list.draw()
         self.player_list.draw()
 
@@ -613,44 +733,73 @@ class GameView(arcade.View):
             arcade.draw_circle_outline(self.guy_x, self.guy_y, 75, arcade.color.CYAN, 3)
             arcade.draw_circle_filled(self.guy_x, self.guy_y, 75, (0, 255, 255, 60))
 
-        arcade.draw_text(
-            f"HP: {self.guy_hp}",
-            self.guy_x,
-            self.guy_y + 60,
-            arcade.color.RED,
-            font_size=12,
-            anchor_x="center"
-        )
+        #arcade.draw_text(
+            #f"HP: {self.guy_hp}",
+            #self.guy_x,
+            #self.guy_y + 60,
+            #arcade.color.RED,
+            #font_size=12,
+            #anchor_x="center"
+        #)
 
         self.ui_camera.use()
         self.draw_ui()
 
     # ---------- Input ----------
     def on_mouse_press(self, x, y, button, modifiers):
+        # Bottom UI buttons (Chat / Inventory / Players)
         if hasattr(self, "_ui_buttons"):
             for b in self._ui_buttons:
                 if b["left"] <= x <= b["right"] and b["bottom"] <= y <= b["top"]:
                     key = b["key"]
+
+                    # Toggle off current panel
                     if self.active_panel == key:
                         self.active_panel = None
+
                         if key == "chat":
                             self.typing_chat = False
+
+                        # Close inspect card when closing Players panel
+                        if key == "players":
+                            self.selected_player_id = None
+
+                    # Switch to a different panel
                     else:
                         self.active_panel = key
+
                         if key == "chat":
                             self.typing_chat = True
-                    return
+                        else:
+                            self.typing_chat = False
 
+                        # Close inspect card when leaving Players panel
+                        if key != "players":
+                            self.selected_player_id = None
+
+                    return  # UI click handled
+
+        # Inventory slot click (only when panel is open)
         if self.active_panel == "inventory" and hasattr(self, "_inventory_slot_rects"):
             for s in self._inventory_slot_rects:
                 if s["left"] <= x <= s["right"] and s["bottom"] <= y <= s["top"]:
                     self.selected_inventory_index = s["idx"]
                     return
 
+        # Players row click (toggle selected player)
         if self.active_panel == "players" and hasattr(self, "_players_row_rects"):
             for r in self._players_row_rects:
                 if r["left"] <= x <= r["right"] and r["bottom"] <= y <= r["top"]:
-                    self.selected_player_id = r["pid"]
+                    pid = r["pid"]
+                    self.selected_player_id = None if self.selected_player_id == pid else pid
+                    return
+
+        # World click: click a player on the map (not the UI panel)
+        if hasattr(self, "_world_player_hitboxes"):
+            for hb in self._world_player_hitboxes:
+                if hb["left"] <= x <= hb["right"] and hb["bottom"] <= y <= hb["top"]:
+                    pid = hb["pid"]
+                    self.selected_player_id = None if self.selected_player_id == pid else pid
                     return
 
     def on_text(self, text: str):
@@ -662,24 +811,27 @@ class GameView(arcade.View):
             self.chat_input += text
 
     def on_key_press(self, symbol: int, modifiers: int) -> None:
+        # Chat typing controls (but do NOT block movement)
         if self.typing_chat:
             if symbol == arcade.key.ESCAPE:
                 self.typing_chat = False
                 self.active_panel = None
                 return
+
             if symbol == arcade.key.BACKSPACE:
                 self.chat_input = self.chat_input[:-1]
                 return
+
             if symbol == arcade.key.ENTER:
                 msg = self.chat_input.strip()
                 if msg:
                     self.chat = msg
                     self.send_chat_msg = True
-                    self.chat_lines.append(f"You: {msg}")
                 self.chat_input = ""
                 return
-            return
+            # IMPORTANT: no return here, so movement keys still work
 
+        # Movement always works (even if typing_chat is True)
         if symbol in (arcade.key.LEFT, arcade.key.A):
             self.directions["left"] = True
         if symbol in (arcade.key.RIGHT, arcade.key.D):
@@ -689,6 +841,7 @@ class GameView(arcade.View):
         if symbol in (arcade.key.DOWN, arcade.key.S):
             self.directions["down"] = True
 
+        # Toggle chat panel
         if symbol == arcade.key.C:
             if self.active_panel == "chat":
                 self.active_panel = None
@@ -698,6 +851,7 @@ class GameView(arcade.View):
                 self.typing_chat = True
             return
 
+        # Skills
         if symbol == arcade.key.KEY_1:
             if self.cooldowns["life_boost"] <= 0:
                 self.guy_hp = min(self.max_hp, self.guy_hp + 20)
@@ -875,6 +1029,11 @@ async def main():
             game_view.on_update(dt)
 
             game_view.other_players_positions = protocol.get_players()
+
+            # Move received chat messages into the UI list
+            if hasattr(protocol, "inbox_chat") and protocol.inbox_chat:
+                game_view.chat_lines.extend(protocol.inbox_chat)
+                protocol.inbox_chat.clear()
 
             window.clear()
             game_view.on_draw()

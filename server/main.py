@@ -56,6 +56,7 @@ class Player:
         self.username = None  # ✅ UI: store username
         self.x = 1700
         self.y = 2100
+        self.hp = 100
         self.direction = 3
         self.inventory = [None] * 5
         self.skill_cooldowns = {"speed_boost": 0, "life_boost": 0, "shield": 0}
@@ -107,8 +108,19 @@ class GameServer(QuicConnectionProtocol):
             if data.startswith(b"chat"):
                 header, length = struct.unpack("!4sH", data[:6])
                 message = data[6:6 + length].decode("utf-8")
-                print(message)
-                self.broadcast_chat(message)
+
+                p = players.get(self)
+                if p and p.username:
+                    sender = p.username
+                elif p and p.id is not None:
+                    sender = f"Player{p.id}"
+                else:
+                    sender = "Unknown"
+
+                full = f"{sender}: {message}"
+
+                print(full)
+                self.broadcast_chat(full)
                 return
 
             # --- LOGIN ---
@@ -201,7 +213,7 @@ class GameServer(QuicConnectionProtocol):
 
                 old_x, old_y = p.x, p.y
                 distance = math.sqrt((x - old_x) ** 2 + (y - old_y) ** 2)
-                limit = 65 if time.time() < p.speed_boost_end else 27
+                limit = 50 if time.time() < p.speed_boost_end else 100
 
                 if distance > limit:
                     print(f"Anti-Cheat: Player {p.id} rejected! Dist: {distance:.2f}px")
@@ -231,9 +243,9 @@ class GameServer(QuicConnectionProtocol):
 
     @staticmethod
     def broadcast_positions():
-        # ✅ UI: pid username x y direction
+        # UI: pid username x y direction
         data = ";".join(
-            f"{p.id} {(p.username if p.username else f'Player{p.id}')} {p.x} {p.y} {p.direction}"
+            f"{p.id} {(p.username if p.username else f'Player{p.id}')} {p.x} {p.y} {p.direction} {p.hp}"
             for p in players.all()
             if p.id is not None
         ).encode()
