@@ -436,7 +436,7 @@ class GameView(arcade.View):
         self.guy_y = 2100
         self.chat = ""
         self.send_chat_msg = False
-        self.guy_speed = 2  # used with change_x/change_y + physics engine
+        self.guy_speed = 5  # used with change_x/change_y + physics engine
         self.directions = {"left": False, "right": False, "up": False, "down": False}
         self.collides_withplayer: arcade.Sprite | None = None
 
