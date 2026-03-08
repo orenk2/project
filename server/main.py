@@ -162,7 +162,6 @@ class GameServer(QuicConnectionProtocol):
                 if current_time - last_use < cooldown_needed:
                     remaining = int(cooldown_needed - (current_time - last_use))
                     print(f"Player {p.id}: Skill {skill_name} on cooldown ({remaining}s left)")
-                    return
                 # update last use
                 p.skill_cooldowns[skill_name] = current_time
                 if skill_name == "speed_boost":
@@ -184,7 +183,7 @@ class GameServer(QuicConnectionProtocol):
                 # Anti-cheat
                 old_x, old_y = p.x, p.y
                 distance = math.sqrt((x - old_x) ** 2 + (y - old_y) ** 2)
-                limit = 65 if time.time() < p.speed_boost_end else 27
+                limit = 50 if time.time() < p.speed_boost_end else 100
                 if distance > limit:
                     print(f"Anti-Cheat: Player {p.id} rejected! Dist: {distance:.2f}px")
                     return
