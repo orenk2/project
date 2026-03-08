@@ -203,7 +203,7 @@ class GameServer(QuicConnectionProtocol):
                 # Anti-cheat: check movement distance per tick
                 old_x, old_y = p.x, p.y
                 distance = math.sqrt((x - old_x) ** 2 + (y - old_y) ** 2)
-                limit = 65 if time.time() < p.speed_boost_end else 27
+                limit = 160 if time.time() < p.speed_boost_end else 75
                 if distance > limit:
                     print(f"Anti-Cheat: Player {p.id} rejected! Dist: {distance:.2f}px")
                     return
