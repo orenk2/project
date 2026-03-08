@@ -35,7 +35,6 @@ monsters = {
     2: (1550, 2000, 5, 175),
 }
 
-
 class Players:
     def __init__(self):
         self._players = {}
@@ -97,7 +96,9 @@ class GameServer(QuicConnectionProtocol):
         super().connection_made(transport)
         connected_clients.add(self)
         players.add(self)
-        print(f"Client connected Total: {len(connected_clients)}")
+        # Assign a dedicated broadcast stream once — reused every tick
+        self._broadcast_stream_id = self._quic.get_next_available_stream_id()
+        print(f"Client connected. Total: {len(connected_clients)}")
 
     def quic_event_received(self, event):
         if isinstance(event, ConnectionTerminated):
@@ -191,7 +192,7 @@ class GameServer(QuicConnectionProtocol):
                     print(f"Player {p.id} activated Shield")
 
             # --- MOVE ---
-            # Packet: 6 bytes — x(H), y(H), direction(B), equipped(B)
+            # Packet: 6 bytes — x(h), y(h), direction(B), equipped(B)
             elif data.startswith(b"move "):
                 payload = data[5:]
                 if len(payload) != 6:
@@ -200,7 +201,6 @@ class GameServer(QuicConnectionProtocol):
                 p = players.get(self)
                 if not p:
                     return
-                # Anti-cheat: check movement distance per tick
                 old_x, old_y = p.x, p.y
                 distance = math.sqrt((x - old_x) ** 2 + (y - old_y) ** 2)
                 limit = 160 if time.time() < p.speed_boost_end else 75
@@ -258,14 +258,13 @@ class GameServer(QuicConnectionProtocol):
     def broadcast_chat(self, chat):
         data = f"chat {chat}".encode()
         for client in connected_clients:
-            stream_id = client._quic.get_next_available_stream_id()
-            client._quic.send_stream_data(stream_id, data, end_stream=True)
+            client._quic.send_stream_data(client._broadcast_stream_id, data, end_stream=False)
         for client in connected_clients:
             client.transmit()
 
     @staticmethod
     def tick_bullets():
-        """Move bullets and remove expired ones."""
+        """Move bullets forward one tick and remove expired ones."""
         to_remove = []
         for bid, (pid, x, y, direction, ticks) in server_bullets.items():
             speed = 10
@@ -336,43 +335,57 @@ class GameServer(QuicConnectionProtocol):
             monsters[mid] = (round(xm, 2), round(ym, 2), dirm, speed)
 
     @staticmethod
-    def broadcast_positions():
-        # Players: "pid x y direction equipped"
-        players_str = ";".join(
-            f"{p.id} {p.x} {p.y} {p.direction} {p.equipped}"
-            for p in players.all()
-            if p.id is not None
-        )
-        # Bullets: "bid,pid,x,y,dir"
-        bullets_str = "|".join(
-            f"{bid},{pid},{x},{y},{direction}"
-            for bid, (pid, x, y, direction, _ticks) in server_bullets.items()
-        )
-        # Sword swings: "sid,pid,direction"
-        swords_str = "|".join(
-            f"{sid},{pid},{direction}"
-            for sid, (pid, direction, _ticks) in server_sword_swings.items()
-        )
-        # Final message: "players\nbullets\nswords"
-        full_msg = f"{players_str}\n{bullets_str}\n{swords_str}".encode()
-        for client in connected_clients:
-            stream_id = client._quic.get_next_available_stream_id()
-            client._quic.send_stream_data(stream_id, full_msg, end_stream=True)
-        for client in connected_clients:
-            client.transmit()
+    def build_state_packet() -> bytes:
+        """
+        Builds a single binary packet containing all game state.
 
-    @staticmethod
-    def broadcast_monsters_positions():
-        data = "monst_pos ;" + ";".join(
-            f"{mid} {x} {y} {direction}"
-            for mid, (x, y, direction, speed) in monsters.items()
-        )
-        data = data.encode()
-        for client in connected_clients:
-            stream_id = client._quic.get_next_available_stream_id()
-            client._quic.send_stream_data(stream_id, data, end_stream=True)
-        for client in connected_clients:
-            client.transmit()
+        Layout:
+          [0x01]                      1B  — packet type marker
+          [player_count]              2B  — number of players (H)
+          per player:
+            [pid]                     4B  (I)
+            [x, y]                    4B  (hh)
+            [direction, equipped]     2B  (BB)
+          [bullet_count]              2B  (H)
+          per bullet:
+            [bid, pid]                8B  (II)
+            [x, y]                    4B  (hh)
+            [direction]               1B  (B)
+          [sword_count]               2B  (H)
+          per sword:
+            [sid, pid]                8B  (II)
+            [direction]               1B  (B)
+          [monster_count]             2B  (H)
+          per monster:
+            [mid]                     4B  (I)
+            [x, y]                    8B  (ff)
+            [direction]               1B  (B)
+        """
+        # --- Players ---
+        player_list = [p for p in players.all() if p.id is not None]
+        player_data = struct.pack("!H", len(player_list))
+        for p in player_list:
+            player_data += struct.pack("!IhhBB", p.id, p.x, p.y, p.direction, p.equipped)
+
+        # --- Bullets ---
+        bullet_list = list(server_bullets.items())
+        bullet_data = struct.pack("!H", len(bullet_list))
+        for bid, (pid, x, y, direction, _) in bullet_list:
+            bullet_data += struct.pack("!IIhhB", bid, pid, x, y, direction)
+
+        # --- Sword swings ---
+        sword_list = list(server_sword_swings.items())
+        sword_data = struct.pack("!H", len(sword_list))
+        for sid, (pid, direction, _) in sword_list:
+            sword_data += struct.pack("!IIB", sid, pid, direction)
+
+        # --- Monsters ---
+        monster_list = list(monsters.items())
+        monster_data = struct.pack("!H", len(monster_list))
+        for mid, (x, y, direction, _) in monster_list:
+            monster_data += struct.pack("!IffB", mid, x, y, direction)
+
+        return b"\x01" + player_data + bullet_data + sword_data + monster_data
 
 async def main():
     async def tick_loop():
@@ -384,8 +397,11 @@ async def main():
                     GameServer.tick_bullets()
                     GameServer.tick_sword_swings()
                     GameServer.update_monsters_pos(dt)
-                    GameServer.broadcast_positions()
-                    GameServer.broadcast_monsters_positions()
+                    packet = GameServer.build_state_packet()
+                    for client in connected_clients:
+                        client._quic.send_stream_data(client._broadcast_stream_id, packet, end_stream=False)
+                    for client in connected_clients:
+                        client.transmit()
             except Exception:
                 traceback.print_exc()
 
