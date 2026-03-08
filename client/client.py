@@ -1,25 +1,31 @@
 # Fix macOS crash when switching windows (NSPersistentUIRequiresSecureCoding / SIGTRAP)
 # Must be set before any GUI (tkinter/arcade) is initialized
 import os
-os.environ["NSDocumentRevisionsDebugMode"] = "NO"
-os.environ["PYTHONAPPKIT_DISABLE_STATE_RESTORATION"] = "YES"
-os.environ["ApplePersistenceIgnoreState"] = "YES"
-os.environ["NSQuitAlwaysKeepsWindows"] = "NO"
-os.putenv("NSDocumentRevisionsDebugMode", "NO")
-os.putenv("PYTHONAPPKIT_DISABLE_STATE_RESTORATION", "YES")
-os.putenv("ApplePersistenceIgnoreState", "YES")
-os.putenv("NSQuitAlwaysKeepsWindows", "NO")
+try:
+    os.environ["NSDocumentRevisionsDebugMode"] = "NO"
+    os.environ["PYTHONAPPKIT_DISABLE_STATE_RESTORATION"] = "YES"
+    os.environ["ApplePersistenceIgnoreState"] = "YES"
+    os.environ["NSQuitAlwaysKeepsWindows"] = "NO"
+    os.putenv("NSDocumentRevisionsDebugMode", "NO")
+    os.putenv("PYTHONAPPKIT_DISABLE_STATE_RESTORATION", "YES")
+    os.putenv("ApplePersistenceIgnoreState", "YES")
+    os.putenv("NSQuitAlwaysKeepsWindows", "NO")
+except Exception as e:
+    pass
 
 import arcade
 import asyncio
 import signal
 
 # Suppress SIGTRAP from macOS AppKit state restoration (harmless on non-macOS)
-if hasattr(signal, "SIGTRAP"):
-    try:
-        signal.signal(signal.SIGTRAP, signal.SIG_IGN)
-    except (OSError, ValueError):
-        pass
+try:
+    if hasattr(signal, "SIGTRAP"):
+        try:
+            signal.signal(signal.SIGTRAP, signal.SIG_IGN)
+        except (OSError, ValueError):
+            pass
+except Exception as e:
+    pass
 
 from aioquic.asyncio import connect, QuicConnectionProtocol
 from aioquic.quic.configuration import QuicConfiguration
