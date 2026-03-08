@@ -285,7 +285,7 @@ class GameClient(QuicConnectionProtocol):
             equipped_int = 1
         else:
             equipped_int = 0
-        packed_data = struct.pack("!HHBB", int(x), int(y), int(direction), equipped_int)
+        packed_data = struct.pack("!hhBB", int(x), int(y), int(direction), equipped_int)
         self._quic.send_stream_data(stream_id, b"move " + packed_data, end_stream=True)
         self.transmit()
 
@@ -436,7 +436,7 @@ class GameView(arcade.View):
         self.guy_y = 2100
         self.chat = ""
         self.send_chat_msg = False
-        self.guy_speed = 5  # used with change_x/change_y + physics engine
+        self.guy_speed = 2  # used with change_x/change_y + physics engine
         self.directions = {"left": False, "right": False, "up": False, "down": False}
         self.collides_withplayer: arcade.Sprite | None = None
 

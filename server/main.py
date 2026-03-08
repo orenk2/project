@@ -196,7 +196,7 @@ class GameServer(QuicConnectionProtocol):
                 payload = data[5:]
                 if len(payload) != 6:
                     return
-                x, y, direction, equipped = struct.unpack("!HHBB", payload)
+                x, y, direction, equipped = struct.unpack("!hhBB", payload)
                 p = players.get(self)
                 if not p:
                     return
