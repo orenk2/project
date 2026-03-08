@@ -128,11 +128,23 @@ class GameClient(QuicConnectionProtocol):
         self.server_sword_swings = {}  # pid -> direction string
         self.monsters_pos = {}
 
+    # ------------------------------------------------------------------
+    # Incoming packets
+    # ------------------------------------------------------------------
     def quic_event_received(self, event):
         if isinstance(event, StreamDataReceived):
-            raw = event.data.decode()
+            data = event.data
 
+            # --- BINARY STATE PACKET (0x01) — server broadcast ---
+            if data[0:1] == b"\x01":
+                self._parse_state_packet(data)
+                return
+
+            # All other messages are text-based
+            raw = data.decode()
             msg = raw.split(" ")
+
+            # --- LOGIN ---
             if msg[0] == "login":
                 got_in = msg[1]
                 if got_in == "True":
@@ -150,6 +162,7 @@ class GameClient(QuicConnectionProtocol):
                     tk.Label(root, text="username or password incorrect", fg="red").grid(row=5, column=2, columnspan=2)
                 return
 
+            # --- SIGNUP ---
             elif msg[0] == "signup":
                 confirmed = msg[1]
                 if confirmed == "True":
@@ -169,123 +182,93 @@ class GameClient(QuicConnectionProtocol):
                     result.grid(row=7, column=2, columnspan=2)
                 return
 
+            # --- CHAT ---
             elif msg[0] == "chat":
                 print("".join(msg[1:]))
                 return
 
-            # --- MONSTER POSITIONS ---
-            elif msg[0] == "monst_pos":
-                monsters = raw.split(";")
-                monsters.pop(0)  # remove "monst_pos " prefix entry
-                new_monsters_pos = {}
-                for mon in monsters:
-                    if not mon.strip():
-                        continue
-                    parts = mon.split()
-                    if len(parts) != 4:
-                        continue
-                    mid = int(parts[0])
-                    x = float(parts[1])
-                    y = float(parts[2])
-                    direction = int(parts[3])
-                    if direction == 1:
-                        direction = "up"
-                    elif direction == 2:
-                        direction = "left"
-                    elif direction == 3:
-                        direction = "down"
-                    else:
-                        direction = "right"
-                    new_monsters_pos[mid] = (x, y, direction)
-                self.monsters_pos = new_monsters_pos
-                return
+    # ------------------------------------------------------------------
+    # Binary state packet parser
+    # ------------------------------------------------------------------
+    def _parse_state_packet(self, data: bytes):
+        """
+        Parse the binary game-state broadcast from build_state_packet().
 
-            # --- POSITION + WEAPON BROADCAST ---
-            # Format: "players\nbullets\nswords"
-            parts_split = raw.split("\n")
-            players_part = parts_split[0] if len(parts_split) > 0 else ""
-            bullets_part = parts_split[1] if len(parts_split) > 1 else ""
-            swords_part  = parts_split[2] if len(parts_split) > 2 else ""
+        Layout:
+          [0x01]             1B  — packet type (already checked by caller)
+          [player_count]     2B  H
+          per player:
+            [pid]            4B  I
+            [x, y]           4B  hh
+            [dir, equipped]  2B  BB
+          [bullet_count]     2B  H
+          per bullet:
+            [bid, pid]       8B  II
+            [x, y]           4B  hh
+            [direction]      1B  B
+          [sword_count]      2B  H
+          per sword:
+            [sid, pid]       8B  II
+            [direction]      1B  B
+          [monster_count]    2B  H
+          per monster:
+            [mid]            4B  I
+            [x, y]           8B  ff
+            [direction]      1B  B
+        """
+        DIR = {1: "up", 2: "left", 3: "down", 4: "right"}
+        EQUIP = {0: None, 1: "gun", 2: "sword"}
+        offset = 1  # skip the 0x01 type byte
 
-            new_players_positions = {}
-            for p in players_part.split(";"):
-                if not p.strip():
-                    continue
-                parts = p.split()
-                if len(parts) != 5:
-                    continue
-                pid, x, y, direction, equipped = parts
-                pid = int(pid)
-                x = int(x)
-                y = int(y)
-                direction = int(direction)
-                equipped = int(equipped)
-                if equipped == 1:
-                    equipped = "gun"
-                elif equipped == 2:
-                    equipped = "sword"
-                else:
-                    equipped = None
-                if direction == 1:
-                    direction = "up"
-                elif direction == 2:
-                    direction = "left"
-                elif direction == 3:
-                    direction = "down"
-                else:
-                    direction = "right"
-                new_players_positions[p] = (pid, x, y, direction, equipped)
+        # --- Players ---
+        player_count = struct.unpack_from("!H", data, offset)[0]
+        offset += 2
+        new_positions = {}
+        for _ in range(player_count):
+            pid, x, y, direction, equipped = struct.unpack_from("!IhhBB", data, offset)
+            offset += 10
+            new_positions[pid] = (pid, x, y, DIR.get(direction, "down"), EQUIP.get(equipped))
+        self.players_positions = new_positions
+        self.players = list(new_positions.keys())
 
-            self.players_positions = new_players_positions
-            self.players = list(new_players_positions.keys())
+        # --- Bullets ---
+        bullet_count = struct.unpack_from("!H", data, offset)[0]
+        offset += 2
+        new_bullets = {}
+        for _ in range(bullet_count):
+            bid, pid, x, y, direction = struct.unpack_from("!IIhhB", data, offset)
+            offset += 13
+            new_bullets[bid] = (pid, x, y, direction)
+        self.server_bullets = new_bullets
 
-            # Parse bullets: "bid,pid,x,y,dir"
-            new_bullets = {}
-            if bullets_part.strip():
-                for entry in bullets_part.split("|"):
-                    entry = entry.strip()
-                    if not entry:
-                        continue
-                    parts = entry.split(",")
-                    if len(parts) != 5:
-                        continue
-                    bid, pid, x, y, direction = parts
-                    new_bullets[int(bid)] = (int(pid), int(x), int(y), int(direction))
-            self.server_bullets = new_bullets
+        # --- Sword swings ---
+        sword_count = struct.unpack_from("!H", data, offset)[0]
+        offset += 2
+        new_swords = {}
+        for _ in range(sword_count):
+            sid, pid, direction = struct.unpack_from("!IIB", data, offset)
+            offset += 9
+            new_swords[pid] = DIR.get(direction, "down")
+        self.server_sword_swings = new_swords
 
-            # Parse sword swings: "sid,pid,dir"
-            new_sword_swings = {}
-            dir_map = {1: "up", 2: "left", 3: "down", 4: "right"}
-            if swords_part.strip():
-                for entry in swords_part.split("|"):
-                    entry = entry.strip()
-                    if not entry:
-                        continue
-                    parts = entry.split(",")
-                    if len(parts) != 3:
-                        continue
-                    sid, pid, direction = int(parts[0]), int(parts[1]), int(parts[2])
-                    new_sword_swings[pid] = dir_map.get(direction, "down")
-            self.server_sword_swings = new_sword_swings
+        # --- Monsters ---
+        monster_count = struct.unpack_from("!H", data, offset)[0]
+        offset += 2
+        new_monsters = {}
+        for _ in range(monster_count):
+            mid, x, y, direction = struct.unpack_from("!IffB", data, offset)
+            offset += 13
+            new_monsters[mid] = (x, y, DIR.get(direction, "down"))
+        self.monsters_pos = new_monsters
 
+    # ------------------------------------------------------------------
+    # Outgoing packets
+    # ------------------------------------------------------------------
     def send_coordinates(self, x, y, direction, equipped):
         stream_id = self._quic.get_next_available_stream_id()
-        if direction == "up":
-            direction = 1
-        elif direction == "left":
-            direction = 2
-        elif direction == "down":
-            direction = 3
-        else:
-            direction = 4
-        # equipped: 0=none, 1=gun, 2=sword
-        if equipped == "sword":
-            equipped_int = 2
-        elif equipped:
-            equipped_int = 1
-        else:
-            equipped_int = 0
-        packed_data = struct.pack("!hhBB", int(x), int(y), int(direction), equipped_int)
+        dir_int = {"up": 1, "left": 2, "down": 3, "right": 4}.get(direction, 4)
+        equipped_int = 2 if equipped == "sword" else (1 if equipped else 0)
+        packed_data = struct.pack("!hhBB", int(x), int(y), dir_int, equipped_int)
         self._quic.send_stream_data(stream_id, b"move " + packed_data, end_stream=True)
         self.transmit()
 
@@ -308,20 +291,12 @@ class GameClient(QuicConnectionProtocol):
 
     def send_bullet(self, x, y, direction):
         stream_id = self._quic.get_next_available_stream_id()
-        if direction == "up":
-            dir_int = 1
-        elif direction == "left":
-            dir_int = 2
-        elif direction == "down":
-            dir_int = 3
-        else:
-            dir_int = 4
+        dir_int = {"up": 1, "left": 2, "down": 3, "right": 4}.get(direction, 4)
         packed = struct.pack("!HHB", int(x), int(y), dir_int)
         self._quic.send_stream_data(stream_id, b"bullet " + packed, end_stream=True)
         self.transmit()
 
     def send_sword_swing(self, direction):
-        """Send a sword swing as a dedicated sword packet."""
         stream_id = self._quic.get_next_available_stream_id()
         dir_int = {"up": 1, "left": 2, "down": 3, "right": 4}.get(direction, 4)
         packed = struct.pack("!B", dir_int)
@@ -334,11 +309,14 @@ class GameClient(QuicConnectionProtocol):
         self.transmit()
 
     def send_inventory_action(self, action, slot1, slot2_or_item=0):
-        msg = b"inv " + struct.pack("!BBH", action, slot1, slot2_or_item)
         stream_id = self._quic.get_next_available_stream_id()
+        msg = b"inv " + struct.pack("!BBH", action, slot1, slot2_or_item)
         self._quic.send_stream_data(stream_id, msg, end_stream=True)
         self.transmit()
 
+    # ------------------------------------------------------------------
+    # Getters (used by GameView)
+    # ------------------------------------------------------------------
     def get_players(self):
         return self.players_positions
 

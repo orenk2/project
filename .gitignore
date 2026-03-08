@@ -6,4 +6,8 @@
 server/*.pem
 server/*.key
 server/db/*.db
-server/db/__pycache__/*.pyc
+
+# Python cache — covers ALL __pycache__ folders everywhere
+__pycache__/
+*.pyc
+.idea/
