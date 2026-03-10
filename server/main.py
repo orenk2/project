@@ -31,8 +31,8 @@ COOLDOWN_TIMES = {
 }
 
 monsters = {
-    1: (1850, 2100, 5, 225),  # mid: (x, y, dir, speed)
-    2: (1550, 2000, 5, 175),
+    -1: (1850, 2100, 5, 225,"close",0),  # mid: (x, y, dir, speed,type,last_attack)
+    -2: (1550, 2000, 5, 120,"far",0),
 }
 
 class Players:
@@ -266,21 +266,26 @@ class GameServer(QuicConnectionProtocol):
     def tick_bullets():
         """Move bullets forward one tick and remove expired ones."""
         to_remove = []
-        for bid, (pid, x, y, direction, ticks) in server_bullets.items():
-            speed = 10
-            if direction == 1:    # up
-                y += speed
-            elif direction == 2:  # left
-                x -= speed
-            elif direction == 3:  # down
-                y -= speed
-            elif direction == 4:  # right
-                x += speed
+        for bid, (id, x, y, direction, ticks) in server_bullets.items():
+            speed = 25
+            if id >= 0:
+                if direction == 1:    # up
+                    y += speed
+                elif direction == 2:  # left
+                    x -= speed
+                elif direction == 3:  # down
+                    y -= speed
+                elif direction == 4:  # right
+                    x += speed
+            else:
+                angle = math.radians(direction)
+                x += speed*math.cos(angle)
+                y += speed*math.sin(angle)
             new_ticks = ticks - 1
             if new_ticks <= 0:
                 to_remove.append(bid)
             else:
-                server_bullets[bid] = (pid, x, y, direction, new_ticks)
+                server_bullets[bid] = (id, x, y, direction, new_ticks)
         for bid in to_remove:
             del server_bullets[bid]
 
@@ -288,27 +293,55 @@ class GameServer(QuicConnectionProtocol):
     def tick_sword_swings():
         """Decrement sword swing lifespans and remove expired ones."""
         to_remove = []
-        for sid, (pid, direction, ticks) in server_sword_swings.items():
+        for sid, (id, direction, ticks) in server_sword_swings.items():
             new_ticks = ticks - 1
             if new_ticks <= 0:
                 to_remove.append(sid)
             else:
-                server_sword_swings[sid] = (pid, direction, new_ticks)
+                server_sword_swings[sid] = (id, direction, new_ticks)
         for sid in to_remove:
             del server_sword_swings[sid]
+
+    @staticmethod
+    def handle_monster_attack(mid,mtype,mx,my,dx,dy):
+        angle = math.atan2(dy, dx) #calculates the angle between player and monster
+        angle = math.degrees(angle) #from radians to degrees
+        if -45 <= angle <= 45:
+            mondir = 4 #right
+        elif 45 < angle <= 135:
+            mondir = 1 #up
+        elif -135 <= angle < -45:
+            mondir = 3 #down
+        else:
+            mondir = 2 #left
+        if mtype == "far":
+            global bullet_id_counter
+            bullet_id_counter += 1
+            # 1.5 seconds / 0.05s per tick = 30 ticks
+            server_bullets[bullet_id_counter] = (mid, mx, my, angle, 30)
+        else:
+            global sword_id_counter
+            sword_id_counter += 1
+            server_sword_swings[sword_id_counter] = (mid,mondir,3)
+
+
+        return mondir
+
+
+
 
     @staticmethod
     def update_monsters_pos(dt):
         active_players = [p for p in players.all() if p.id is not None]
         if not active_players:
             return
-        for mid, (xm, ym, dirm, speed) in list(monsters.items()):
+        for mid, (mx, my, mondir, speed, mtype,last_attack) in list(monsters.items()):
             closest_distance = None
             closest_dx = 0
             closest_dy = 0
             for p in active_players:
-                dx = p.x - xm
-                dy = p.y - ym
+                dx = p.x - mx
+                dy = p.y - my
                 distance = math.hypot(dx, dy)
                 if closest_distance is None or distance < closest_distance:
                     closest_distance = distance
@@ -316,23 +349,28 @@ class GameServer(QuicConnectionProtocol):
                     closest_dy = dy
             dx = closest_dx
             dy = closest_dy
-            if dx == 0 and dy == 0:
-                dirm = 3
+            now = time.time()
+            if (mtype == "close" and closest_distance <= 40)or (mtype == "far" and closest_distance <= 300):
+                if now - last_attack >= 0.5:
+                    mondir = GameServer.handle_monster_attack(mid,mtype,mx,my,dx,dy)
+                    last_attack = now
+            elif dx == 0 and dy == 0:
+                mondir = 3
             elif abs(dx) >= abs(dy):
                 if dx > 0:
-                    dirm = 4
-                    xm += speed * dt
+                    mondir = 4
+                    mx += speed * dt
                 else:
-                    dirm = 2
-                    xm -= speed * dt
+                    mondir = 2
+                    mx -= speed * dt
             else:
                 if dy > 0:
-                    dirm = 1
-                    ym += speed * dt
+                    mondir = 1
+                    my += speed * dt
                 else:
-                    dirm = 3
-                    ym -= speed * dt
-            monsters[mid] = (round(xm, 2), round(ym, 2), dirm, speed)
+                    mondir = 3
+                    my -= speed * dt
+            monsters[mid] = (round(mx, 2), round(my, 2), mondir, speed,mtype,last_attack)
 
     @staticmethod
     def build_state_packet() -> bytes:
@@ -370,20 +408,21 @@ class GameServer(QuicConnectionProtocol):
         # --- Bullets ---
         bullet_list = list(server_bullets.items())
         bullet_data = struct.pack("!H", len(bullet_list))
-        for bid, (pid, x, y, direction, _) in bullet_list:
-            bullet_data += struct.pack("!IIhhB", bid, pid, x, y, direction)
+        for bid, (id, x, y, direction, _) in bullet_list:
+            bullet_data += struct.pack("!Iihhf", bid, id, round(x), round(y), direction)
 
         # --- Sword swings ---
         sword_list = list(server_sword_swings.items())
         sword_data = struct.pack("!H", len(sword_list))
-        for sid, (pid, direction, _) in sword_list:
-            sword_data += struct.pack("!IIB", sid, pid, direction)
+        for sid, (id, direction, _) in sword_list:
+            sword_data += struct.pack("!IiB", sid, id, direction)
 
         # --- Monsters ---
         monster_list = list(monsters.items())
         monster_data = struct.pack("!H", len(monster_list))
-        for mid, (x, y, direction, _) in monster_list:
-            monster_data += struct.pack("!IffB", mid, x, y, direction)
+        for mid, (x, y, direction, _,type,_) in monster_list:
+            type = 2 if type == "far" else 1
+            monster_data += struct.pack("!iffBB", mid, x, y, direction,type)
 
         return b"\x01" + player_data + bullet_data + sword_data + monster_data
 
