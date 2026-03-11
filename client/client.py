@@ -236,9 +236,9 @@ class GameClient(QuicConnectionProtocol):
         offset += 2
         new_bullets = {}
         for _ in range(bullet_count):
-            bid, pid, x, y, direction = struct.unpack_from("!IIhhB", data, offset)
-            offset += 13
-            new_bullets[bid] = (pid, x, y, direction)
+            bid, id, x, y, direction = struct.unpack_from("!Iihhf", data, offset)
+            offset += 16
+            new_bullets[bid] = (id, x, y, direction)
         self.server_bullets = new_bullets
 
         # --- Sword swings ---
@@ -246,9 +246,9 @@ class GameClient(QuicConnectionProtocol):
         offset += 2
         new_swords = {}
         for _ in range(sword_count):
-            sid, pid, direction = struct.unpack_from("!IIB", data, offset)
+            sid, id, direction = struct.unpack_from("!IiB", data, offset)
             offset += 9
-            new_swords[pid] = DIR.get(direction, "down")
+            new_swords[id] = DIR.get(direction, "down")
         self.server_sword_swings = new_swords
 
         # --- Monsters ---
@@ -256,9 +256,9 @@ class GameClient(QuicConnectionProtocol):
         offset += 2
         new_monsters = {}
         for _ in range(monster_count):
-            mid, x, y, direction = struct.unpack_from("!IffB", data, offset)
-            offset += 13
-            new_monsters[mid] = (x, y, DIR.get(direction, "down"))
+            mid, x, y, direction,mtype = struct.unpack_from("!iffBB", data, offset)
+            offset += 14
+            new_monsters[mid] = (x, y, DIR.get(direction, "down"),mtype)
         self.monsters_pos = new_monsters
 
     # ------------------------------------------------------------------
@@ -406,6 +406,11 @@ class GameView(arcade.View):
         }
 
         # Monsters
+        self.monster_gun_sprites = {}
+        self.monster_gun_list = arcade.SpriteList()
+        self.monster_sword_sprites = {}
+        self.monster_sword_list = arcade.SpriteList()
+        self.monster_sword_swings = {}  # mid -> [progress, direction]
         self.monsters_list = arcade.SpriteList()
         self.monster_sprites = {}  # mid -> sprite
         self.monsters_pos = {}
@@ -478,6 +483,8 @@ class GameView(arcade.View):
                 sprite_info["sprite"].position = x, y
 
         self.monsters_list.draw()
+        self.monster_gun_list.draw()
+        self.monster_sword_list.draw()
         self.other_gun_list.draw()
         self.other_sword_list.draw()
         self.other_bullet_list.draw()
@@ -670,6 +677,8 @@ class GameView(arcade.View):
                 self.other_sword_swings.pop(pid, None)
 
         for pid, swing_dir in sword_swings.items():
+            if pid < 0:
+                continue
             if pid not in self.other_sword_swings:
                 self.other_sword_swings[pid] = [0.0, swing_dir]
 
@@ -739,6 +748,83 @@ class GameView(arcade.View):
                 self.other_bullet_list.append(sprite)
             self.other_bullet_sprites[bid].position = (x, y)
 
+    def _sync_monster_weapons(self, delta_time=0.0):
+        gun_offsets = {
+            "up": (40, -10),
+            "down": (-33, -40),
+            "left": (-35, -16),
+            "right": (35, -16),
+        }
+
+        sword_swings = self.protocol.get_sword_swings()
+
+        # Register new monster swings from server
+        for id, swing_dir in sword_swings.items():
+            if id < 0:  # monsters use negative ids
+                if id not in self.monster_sword_swings:
+                    self.monster_sword_swings[id] = [0.0, swing_dir]
+
+        for mid, (x, y, direction, mtype) in self.monsters_pos.items():
+            if mtype == 2:  # far -> gun
+                if mid not in self.monster_gun_sprites:
+                    gun = arcade.Sprite(scale=0.3)
+                    gun.texture = self.gun_textures["down"]
+                    self.monster_gun_sprites[mid] = gun
+                    self.monster_gun_list.append(gun)
+
+                gun = self.monster_gun_sprites[mid]
+                gun.texture = self.gun_textures[direction]
+                ox, oy = gun_offsets[direction]
+                gun.position = (x + ox, y + oy)
+
+            else:  # close -> sword
+                if mid not in self.monster_sword_sprites:
+                    sword = arcade.Sprite(scale=0.1)
+                    sword.texture = self.sword_textures["down"]
+                    self.monster_sword_sprites[mid] = sword
+                    self.monster_sword_list.append(sword)
+
+                sword = self.monster_sword_sprites[mid]
+
+                # advance swing if this monster is currently swinging
+                if mid in self.monster_sword_swings:
+                    self.monster_sword_swings[mid][0] += self.sword_swing_speed * delta_time
+                    if self.monster_sword_swings[mid][0] >= 1.0:
+                        del self.monster_sword_swings[mid]
+
+                is_swinging = mid in self.monster_sword_swings
+                swing_progress = self.monster_sword_swings[mid][0] if is_swinging else 0.0
+                swing_dir = self.monster_sword_swings[mid][1] if is_swinging else direction
+
+                # same logic as player/other-player sword
+                if swing_dir in ("left", "right"):
+                    sword.texture = self.sword_textures["up"]
+                    swing_sign = {"right": +1, "left": -1}
+                    swing_deg = swing_sign[swing_dir] * swing_progress * 90
+                    hx = x + (-20 if swing_dir == "left" else 20)
+                    hy = y - 10
+                    half_len = 9
+                    rad = math.radians(swing_deg)
+                    sword.position = (hx + -math.sin(rad) * half_len, hy + math.cos(rad) * half_len)
+                    sword.angle = swing_deg
+                else:
+                    render_dir = swing_dir if swing_dir in ("up", "down") else direction
+                    if render_dir not in ("up", "down"):
+                        render_dir = "down"
+                    sword.texture = self.sword_textures[render_dir]
+                    swing_sign = {"up": -1, "down": -1}
+                    swing_deg = swing_sign.get(render_dir, -1) * swing_progress * 90
+                    blade_dir = {"up": (0, 1), "down": (0, -1)}
+                    bdx, bdy = blade_dir[render_dir]
+                    hx, hy = (x + 30, y + 10) if render_dir == "up" else (x - 25, y - 60)
+                    half_len = 9
+                    rad = math.radians(swing_deg)
+                    cos_a, sin_a = math.cos(rad), math.sin(rad)
+                    sword.position = (
+                        hx + (bdx * cos_a - bdy * sin_a) * half_len,
+                        hy + (bdx * sin_a + bdy * cos_a) * half_len
+                    )
+                    sword.angle = swing_deg
     # -----------------------------------------------------------------
     # Update
     # -----------------------------------------------------------------
@@ -750,7 +836,13 @@ class GameView(arcade.View):
         for mid in (existing_ids - current_ids):
             sprite = self.monster_sprites.pop(mid)
             sprite.remove_from_sprite_lists()
-        for mid, (x, y, direction) in self.monsters_pos.items():
+            if mid in self.monster_gun_sprites:
+                self.monster_gun_sprites.pop(mid).remove_from_sprite_lists()
+            if mid in self.monster_sword_sprites:
+                self.monster_sword_sprites.pop(mid).remove_from_sprite_lists()
+            if mid in self.monster_sword_swings:
+                del self.monster_sword_swings[mid]
+        for mid, (x, y, direction,mtype) in self.monsters_pos.items():
             if mid not in self.monster_sprites:
                 anim = self.anim_from_dir(direction)
                 sprite = arcade.TextureAnimationSprite(animation=anim, scale=1)
@@ -764,6 +856,7 @@ class GameView(arcade.View):
                     sprite.animation = anim
                 sprite.position = x, y
         self.monsters_list.update_animation(delta_time)
+        self._sync_monster_weapons(delta_time)
 
         # --- Movement ---
         self.guy_sprite.change_x = (self.directions['right'] - self.directions['left']) * self.guy_speed
