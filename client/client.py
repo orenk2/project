@@ -7,7 +7,7 @@ from aioquic.quic.events import StreamDataReceived
 import time
 import tkinter as tk
 import struct
-#from pyglet.image import Animation
+#from pyglet.image imporat Animation
 
 TITLE_FONT = ("Arial", 24, "bold")
 player_id: int
@@ -82,9 +82,34 @@ class GameClient(QuicConnectionProtocol):
         self.players = []
         self.monsters_pos = {}
         self.chat_all = None
+        self.mirror_protocol = None
+        self.primary_protocol = self
+        self.game_view = None
+
 
     def quic_event_received(self, event):
+
         if isinstance(event, StreamDataReceived):
+            raw = event.data.decode().strip()
+
+            if raw.startswith("mirror_to"):
+                parts = raw.split()
+                new_port = int(parts[1])
+                asyncio.create_task(self.add_mirror(new_port))
+                return
+
+            elif raw.startswith("connect_to"):
+                parts = raw.split()
+                new_port = int(parts[1])
+                asyncio.create_task(self.reconnect(new_port))
+                return
+
+            elif raw.startswith("drop_mirror"):
+                if self.mirror_protocol:
+                    asyncio.create_task(self.mirror_protocol._quic.close())
+                    self.mirror_protocol = None
+                return
+
             msg = event.data.decode().split(" ")
             if msg[0] == "login":
                 got_in = msg[1]
@@ -185,11 +210,23 @@ class GameClient(QuicConnectionProtocol):
                         direction = "down"
                     else:
                         direction = "right"
-                    new_players_positions[p] = (pid, x, y, direction)
+                    new_players_positions[pid] = (pid, x, y, direction)
                 # replace old players with the new snapshot
                 self.players_positions = new_players_positions
                 self.players = list(new_players_positions.keys())
                 return
+
+    async def add_mirror(self, port):
+        config = QuicConfiguration(is_client=True)
+        config.verify_mode = False
+        protocol = await connect(
+            "127.0.0.1", port,
+            configuration=config,
+            create_protocol=GameClient
+        )
+        self.mirror_protocol = protocol
+        protocol.game_view = self.game_view
+        protocol.send_login(self.username, self.password)
 
     def send_coordinates(self, x, y, direction):
         stream_id = self._quic.get_next_available_stream_id()
@@ -202,13 +239,15 @@ class GameClient(QuicConnectionProtocol):
         else:
             direction = 4
         # Pack x, y, direction as binary
-        packed_data = struct.pack("!HHB", int(x), int(y), int(direction))  # 2 bytes x, 2 bytes y, 1 byte direction
+        packed_data = struct.pack("!hhB", int(x), int(y), int(direction))  # 2 bytes x, 2 bytes y, 1 byte direction
         # Prepend the ASCII "move " (5 bytes)
         msg = b"move " + packed_data
         self._quic.send_stream_data(stream_id, msg, end_stream=True)
         self.transmit()
 
     def send_login(self,username,password):
+        self.username = username
+        self.password = password
         stream_id = self._quic.get_next_available_stream_id()
         # concatenate the bytes directly, with a space separator for parsing
         msg = b"login " + username.encode('utf-8') + b" " + password.encode('utf-8')
@@ -236,9 +275,27 @@ class GameClient(QuicConnectionProtocol):
     def get_monsters(self):
         return self.monsters_pos
 
+    async def reconnect(self, new_port):
+        await asyncio.sleep(0.1)  # let current event finish
+        config = QuicConfiguration(is_client=True)
+        config.verify_mode = False
+        protocol = await connect(
+            "127.0.0.1", new_port,
+            configuration=config,
+            create_protocol=GameClient
+        )
+        if self.game_view:
+            self.game_view.protocol = protocol
+            protocol.game_view = self.game_view
+        # close old connection after switching
+        await self._quic.close()
+
 class GameView(arcade.View):
     def __init__(self,protocol) -> None:
         super().__init__()
+        self.camera = arcade.camera.Camera2D()
+        self.SCREEN_W = 800
+        self.SCREEN_H = 600
         self.protocol = protocol
         self.other_players_positions = {}
         self.other_sprites = {}
@@ -295,17 +352,27 @@ class GameView(arcade.View):
         self.guy_sprite.position = self.guy_x, self.guy_y
         self.player_list.append(self.guy_sprite)
 
-        self.overworld_map = arcade.load_tilemap("graphics/map/world.tmx", scaling=1)
-        objects = self.overworld_map.sprite_lists["Objects"]
-        self.collision_ig = arcade.PhysicsEngineSimple(self.guy_sprite, walls=objects)
+        self.overworld_map = arcade.load_tilemap("graphics/map2/map2.tmx", scaling=1)
+        collisions = self.overworld_map.sprite_lists["collisions"]
+        self.collision_ig = arcade.PhysicsEngineSimple(self.guy_sprite, walls=collisions)
         self.camera = arcade.camera.Camera2D()
         self.last_direction = "down"
 
     def on_draw(self) -> None:
         self.camera.use()
         self.clear((255, 255, 255))
-        self.overworld_map.sprite_lists["Ground"].draw()
-        self.overworld_map.sprite_lists["Objects"].draw()
+        left = self.guy_x - self.SCREEN_W // 2
+        right = self.guy_x + self.SCREEN_W // 2
+        bottom = self.guy_y - self.SCREEN_H // 2
+        top = self.guy_y + self.SCREEN_H // 2
+
+        for layer_name in ["ground", "collisions"]:
+            visible = arcade.SpriteList()
+            for sprite in self.overworld_map.sprite_lists[layer_name]:
+                if (left - 64 <= sprite.center_x <= right + 64 and
+                        bottom - 64 <= sprite.center_y <= top + 64):
+                    visible.append(sprite)
+            visible.draw()
 
         # Initialize storage for other player sprites if it doesn't exist
         if not hasattr(self, "other_sprites"):
@@ -542,6 +609,7 @@ class GameView(arcade.View):
                     self.cooldowns[skill] = 0
 
 async def main():
+
     config = QuicConfiguration(is_client=True)
     config.verify_mode = False
     async with connect("127.0.0.1", 9999, configuration=config, create_protocol=GameClient) as protocol:
@@ -559,8 +627,9 @@ async def main():
                 await asyncio.sleep(0.01)
         except tk.TclError:
             pass
-        window = arcade.Window(title="tamar hamalca", fullscreen=False)
+        window = arcade.Window(title="segev hamelch", fullscreen=False)
         game_view = GameView(protocol)
+        protocol.game_view = game_view
         window.show_view(game_view)
         last_time = time.perf_counter()
         net_timer = 0.0
@@ -575,7 +644,7 @@ async def main():
             game_view.on_update(dt)
 
             # Get latest positions from server
-            game_view.other_players_positions = protocol.get_players()
+            game_view.other_players_positions = game_view.protocol.get_players()
 
             window.clear()
             # 1. We pass 'dt' to the draw function
@@ -585,13 +654,15 @@ async def main():
             # --- NETWORKING & MOVEMENT LINE ---
             net_timer += dt
             moving = any(game_view.directions.values())  # use game_view, not self
-            if net_timer >= 0.05 and moving:  # send to server only if moving
+            if net_timer >= 0.05 and moving:
                 direction = game_view.get_direction()
-                protocol.send_coordinates(
+                game_view.protocol.send_coordinates(
                     game_view.guy_sprite.center_x,
                     game_view.guy_sprite.center_y,
                     direction
                 )
+                if game_view.protocol.mirror_protocol:
+                    game_view.protocol.mirror_protocol.send_coordinates(game_view.guy_sprite.center_x, game_view.guy_sprite.center_y, direction)
                 net_timer = 0.0
 
             if game_view.send_chat_msg:

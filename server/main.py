@@ -1,4 +1,6 @@
 import asyncio
+import socket
+import threading
 import time
 from aioquic.asyncio import serve
 from aioquic.asyncio.protocol import QuicConnectionProtocol
@@ -18,6 +20,8 @@ import struct
 #import ast
 import random
 
+lb_socket = None
+SERVER_PORT = 9999
 connected_clients = set()
 clients_coordinates = {}
 connection = {}
@@ -216,13 +220,39 @@ class GameServer(QuicConnectionProtocol):
 
 async def main():
     async def tick_loop():
+        dt = 0.05
+        last_tick = time.time()
         while True:
-            dt = 0.05
-            await asyncio.sleep(dt)
+            start_time = time.time()
+
             if connected_clients:
                 GameServer.update_monsters_pos(dt)
                 GameServer.broadcast_positions()
                 GameServer.broadcast_monsters_positions()
+
+            work_time = time.time() - start_time
+
+            sleep_time = max(0, dt - work_time)
+            await asyncio.sleep(sleep_time)
+
+            real_tick = time.time() - last_tick
+            last_tick = time.time()
+
+            tick_ms = int(real_tick * 1000)
+
+            if lb_socket:
+                try:
+                    msg = f"TICK:{SERVER_PORT}:{tick_ms}"
+                    lb_socket.send((msg + "\n").encode())
+
+                    # --- NEW: send players positions to LB ---
+                    for pid, (x, y, _) in clients_coordinates.items():
+                        pos_msg = f"POS:{SERVER_PORT}:{pid}:{int(x)}:{int(y)}"
+                        lb_socket.send((pos_msg + "\n").encode())
+
+                except:
+                    pass
+
 
 
     print("Starting server")
@@ -230,21 +260,102 @@ async def main():
     config = QuicConfiguration(is_client=False)
     config.load_cert_chain(certfile="cert.pem", keyfile="key.pem")
 
-    await serve(
-        "0.0.0.0",
-        9999,
+    server = await serve(
+        "0.0.0.0", 9999,
         configuration=config,
         create_protocol=GameServer
     )
 
-    asyncio.create_task(tick_loop())  # START LOOP FIRST
+    asyncio.create_task(tick_loop())  # ← now runs
+    await asyncio.get_event_loop().create_future()
 
-    await asyncio.get_event_loop().create_future()  # then block forever
+def connect_to_load_balancer(my_port):
+    global lb_socket
+    while True:
+        try:
+            lb_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            lb_socket.connect(("127.0.0.1", 9000))
 
+            print("Connected to Load Balancer")
+
+            # שליחת REGISTER פעם אחת
+            register_msg = f"REGISTER:{my_port}"
+            lb_socket.send((register_msg + "\n").encode())
+
+
+            buffer = ""
+
+            while True:
+                data = lb_socket.recv(1024)
+                if not data:
+                    break
+
+                buffer += data.decode()
+
+                while "\n" in buffer:
+                    msg, buffer = buffer.split("\n", 1)
+                    msg = msg.strip()
+
+                    if msg.startswith("AUTHORITY"):
+                        parts = msg.split(":")
+                        pid = int(parts[1])
+                        new_port = int(parts[2])
+
+                        # שליחת הוראה לקליינט לעבור שרת
+                        for proto, p in connection.items():
+                            if p == pid:
+                                stream_id = proto._quic.get_next_available_stream_id()
+                                proto._quic.send_stream_data(
+                                    stream_id,
+                                    f"connect_to {new_port}".encode(),
+                                    end_stream=True
+                                )
+                                proto.transmit()
+
+                    elif msg.startswith("MIRROR"):
+                        parts = msg.split(":")
+                        pid = int(parts[1])
+                        mirror_port = int(parts[2])
+
+                        for proto, p in connection.items():
+                            if p == pid:
+                                stream_id = proto._quic.get_next_available_stream_id()
+                                proto._quic.send_stream_data(
+                                    stream_id,
+                                    f"mirror_to {mirror_port}".encode(),
+                                    end_stream=True
+                                )
+                                proto.transmit()
+
+                    elif msg.startswith("DROP"):
+                        parts = msg.split(":")
+                        pid = int(parts[1])
+
+                        for proto, p in connection.items():
+                            if p == pid:
+                                stream_id = proto._quic.get_next_available_stream_id()
+                                proto._quic.send_stream_data(
+                                    stream_id,
+                                    b"drop_mirror",
+                                    end_stream=True
+                                )
+                                proto.transmit()
+
+
+
+        except Exception as e:
+            print("Lost connection to LB, retrying...", e)
+            time.sleep(3)
 
 if __name__ == "__main__":
+    threading.Thread(
+        target=connect_to_load_balancer,
+        args=(9999,),  # כל שרת משנה את זה לפורט שלו
+        daemon=True
+    ).start()
     create_db()
     try:
+        start_time=time.time()
         asyncio.run(main())
     except (KeyboardInterrupt, asyncio.CancelledError):
         pass

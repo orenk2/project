@@ -90,4 +90,3 @@ SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 
 # Ensure folder exists
 DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-

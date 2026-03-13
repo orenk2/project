@@ -1,0 +1,13 @@
+# Default ignored files
+/shelf/
+/workspace.xml
+# Editor-based HTTP Client requests
+/httpRequests/
+server/*.pem
+server/*.key
+server/db/*.db
+
+# Python cache — covers ALL __pycache__ folders everywhere
+__pycache__/
+*.pyc
+.idea/
