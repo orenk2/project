@@ -141,7 +141,6 @@ class GameClient(QuicConnectionProtocol):
         self.server_bullets = {}
         self.server_sword_swings = {}   # pid -> direction string
         self.monsters_pos = {}
-        self.kicked = False
 
         # Extra state used by UI panels
         self.username = None
@@ -154,13 +153,6 @@ class GameClient(QuicConnectionProtocol):
     def quic_event_received(self, event):
         if isinstance(event, StreamDataReceived):
             data = event.data
-
-            if isinstance(event, StreamDataReceived):
-                data = event.data
-
-                if data == b"kicked_for_cheating":
-                    self.kicked = True  # נסמן שהועפנו
-                    return
 
             # --- BINARY STATE PACKET (0x01) — server broadcast ---
             if data[0:1] == b"\x01":
@@ -550,16 +542,6 @@ class GameView(arcade.View):
 
         # Reset world-space player click hitboxes every frame
         self._world_player_hitboxes = []
-
-        # אם השחקן הועף, נצייר רק את מסך ה-Game Over
-        if getattr(self.protocol, 'kicked', False):
-            arcade.set_background_color(arcade.color.BLACK)
-            self.clear()
-            arcade.draw_text("GAME OVER", self.guy_x, self.guy_y + 50,
-                             arcade.color.RED, font_size=50, anchor_x="center", bold=True)
-            arcade.draw_text("YOU WERE KICKED FOR CHEATING", self.guy_x, self.guy_y - 20,
-                             arcade.color.WHITE, font_size=20, anchor_x="center")
-            return  # עוצר את שאר הציור (המפה והשחקנים)
 
         # Draw other players
         for key, (pid, x, y, direction, equipped) in self.other_players_positions.items():
