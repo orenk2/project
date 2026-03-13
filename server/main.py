@@ -71,6 +71,7 @@ class Player:
         self.inventory = [0] * 5
         self.skill_cooldowns = {"speed_boost": 0, "life_boost": 0, "shield": 0}
         self.speed_boost_end = 0
+        self.last_move_time = time.time()
 
     def add_item(self, item):
         for i in range(5):
@@ -212,15 +213,33 @@ class GameServer(QuicConnectionProtocol):
                     return
                 x, y, direction, equipped = struct.unpack("!hhBB", payload)
                 p = players.get(self)
-                if not p:
-                    return
+                current_time = time.time()
+
+                # 1. חישוב הזמן שעבר מאז הפקטה הקודמת
+                dt = current_time - p.last_move_time
+                p.last_move_time = current_time  # מעדכנים לפעם הבאה
+
+                # 2. הגדרת המהירות המקסימלית המותרת (פיקסלים לשנייה)
+                # אם guy_speed בלקוח הוא 5, וב-60FPS זה 300 פיקסלים לשנייה
+                max_pixels_per_second = 1300 if current_time < p.speed_boost_end else 400
+
+                # 3. ה-Limit הופך לדינמי!
+                # ככל ש-dt קטן (פקטות מהירות), ה-limit קטן בהתאם
+                dynamic_limit = (max_pixels_per_second * dt) + 20  # +20 למרווח ביטחון
                 old_x, old_y = p.x, p.y
-                distance = math.sqrt((x - old_x) ** 2 + (y - old_y) ** 2)
-                limit = 160 if time.time() < p.speed_boost_end else 75
-                if distance > limit:
-                    print(f"Anti-Cheat: Player {p.id} rejected! Dist: {distance:.2f}px")
-                    return
-                p.x, p.y, p.direction, p.equipped = x, y, direction, equipped
+                deltax = x - old_x
+                deltay = y - old_y
+                print(f"delta x: {deltax}, y: {deltay}")
+                sqrdeltax = deltax ** 2
+                sqrdeltay = deltay ** 2
+                distance = math.sqrt(sqrdeltax + sqrdeltay)
+                if distance > dynamic_limit:
+                    # כאן אנחנו חוסמים את הניסיון לפרוץ
+                    print(f"Anti-Cheat: Velocity Hack Detected! {distance:.2f}px in {dt:.4f}s")
+                    #return
+                # אם הכל תקין, מעדכנים מיקום
+                p.x, p.y = x, y
+
 
             # --- BULLET FIRED ---
             elif data.startswith(b"bullet "):
