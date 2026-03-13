@@ -256,9 +256,7 @@ class GameServer(QuicConnectionProtocol):
                     # קריאה לפונקציית הגירוש
                     self.kick_player(p.id)
                     return
-                # אם הכל תקין, מעדכנים מיקום
-                p.x, p.y = x, y
-
+                p.x, p.y, p.direction, p.equipped = x, y, direction, equipped
 
             # --- BULLET FIRED ---
             elif data.startswith(b"bullet "):
