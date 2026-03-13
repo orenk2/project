@@ -107,6 +107,21 @@ class GameServer(QuicConnectionProtocol):
         self._broadcast_stream_id = self._quic.get_next_available_stream_id()
         print(f"Client connected. Total: {len(connected_clients)}")
 
+    def kick_player(self, pid):
+        # שליחת הודעה מיוחדת ללקוח כדי שיציג מסך Game Over
+        kick_msg = b"kicked_for_cheating"
+        # אנחנו פותחים סטרים זמני רק כדי לשלוח את סיבת הגירוש
+        stream_id = self._quic.get_next_available_stream_id()
+        self._quic.send_stream_data(stream_id, kick_msg, end_stream=True)
+        self.transmit()
+
+        print(f"Sent kick message to player {pid}. Closing connection...")
+
+        # מחכים רגע קטן שההודעה תישלח ואז סוגרים
+        self.close()
+        connected_clients.discard(self)
+        players.remove(self)
+
     def quic_event_received(self, event):
         if isinstance(event, ConnectionTerminated):
             p = players.get(self)
@@ -157,6 +172,8 @@ class GameServer(QuicConnectionProtocol):
                 if got_in:
                     p = players.get(self)
                     p.id = new_id
+                    p.last_move_time = time.time()  # מאפסים את השעון ברגע הכניסה
+                    p.x, p.y = 1700, 2100
                     p.username = username          # ← merged from UI branch
                     p.inventory = load_inventory(new_id)
                 msg = f"login {got_in} {new_id}".encode()
@@ -220,7 +237,6 @@ class GameServer(QuicConnectionProtocol):
                 p.last_move_time = current_time  # מעדכנים לפעם הבאה
 
                 # 2. הגדרת המהירות המקסימלית המותרת (פיקסלים לשנייה)
-                # אם guy_speed בלקוח הוא 5, וב-60FPS זה 300 פיקסלים לשנייה
                 max_pixels_per_second = 1300 if current_time < p.speed_boost_end else 400
 
                 # 3. ה-Limit הופך לדינמי!
@@ -235,8 +251,11 @@ class GameServer(QuicConnectionProtocol):
                 distance = math.sqrt(sqrdeltax + sqrdeltay)
                 if distance > dynamic_limit:
                     # כאן אנחנו חוסמים את הניסיון לפרוץ
-                    print(f"Anti-Cheat: Velocity Hack Detected! {distance:.2f}px in {dt:.4f}s")
-                    #return
+                    print(f"!!! Anti-Cheat: Kicking Player {p.id} !!!")
+                    print(f"Details: {distance:.2f}px in {dt:.4f}s (Limit: {dynamic_limit:.2f})")
+                    # קריאה לפונקציית הגירוש
+                    self.kick_player(p.id)
+                    return
                 # אם הכל תקין, מעדכנים מיקום
                 p.x, p.y = x, y
 
