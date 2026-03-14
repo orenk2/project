@@ -237,7 +237,7 @@ class GameServer(QuicConnectionProtocol):
                 p.last_move_time = current_time  # מעדכנים לפעם הבאה
 
                 # 2. הגדרת המהירות המקסימלית המותרת (פיקסלים לשנייה)
-                max_pixels_per_second = 1300 if current_time < p.speed_boost_end else 400
+                max_pixels_per_second = 1300 if current_time < p.speed_boost_end else 850
 
                 # 3. ה-Limit הופך לדינמי!
                 # ככל ש-dt קטן (פקטות מהירות), ה-limit קטן בהתאם
