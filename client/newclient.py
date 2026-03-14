@@ -287,7 +287,6 @@ class GameClient(QuicConnectionProtocol):
             self.game_view.chunk_sprites.clear()
             self.game_view.sprite_list_ground.clear()
             self.game_view.sprite_list_obstacles.clear()
-            self.game_view.sprite_list_water.clear()
             self.game_view._load_visible_chunks()
 
         self._quic.close()
@@ -404,7 +403,6 @@ class GameView(arcade.View):
         self.chunk_sprites = {}  # {chunk_key: [sprite1, sprite2, ...]}
         self.sprite_list_ground = arcade.SpriteList()
         self.sprite_list_obstacles = arcade.SpriteList()
-        self.sprite_list_water = arcade.SpriteList()
         self.texture_cache = {}
         # ──────────────────────────────────────────────────────────────────
 
@@ -560,8 +558,6 @@ class GameView(arcade.View):
                 self.sprite_list_ground.remove(sprite)
             elif sprite in self.sprite_list_obstacles:
                 self.sprite_list_obstacles.remove(sprite)
-            elif sprite in self.sprite_list_water:
-                self.sprite_list_water.remove(sprite)
 
         # Clear tracking
         del self.chunk_sprites[chunk_key]
@@ -585,7 +581,19 @@ class GameView(arcade.View):
             y = sprite_data['y'] + TILE_PIXEL_SIZE // 2
             texture_path = sprite_data['texture']
 
-            # Load texture (all sprites now use textures)
+            # For collision layer, create sprites WITHOUT textures (purple/black checkerboard)
+            if layer_name in ('obstacles', 'collisions'):
+                sprite = arcade.Sprite()
+                sprite.center_x = x
+                sprite.center_y = y
+                sprite.width = TILE_PIXEL_SIZE
+                sprite.height = TILE_PIXEL_SIZE
+                self.sprite_list_obstacles.append(sprite)
+                self.chunk_sprites[chunk_key].append(sprite)
+                collision_count += 1
+                continue
+
+            # For visible layers (ground, water), load texture
             if texture_path not in self.texture_cache:
                 try:
                     self.texture_cache[texture_path] = arcade.load_texture(texture_path)
@@ -595,25 +603,15 @@ class GameView(arcade.View):
 
             texture = self.texture_cache[texture_path]
 
-            # Create sprite with texture
+            # Create sprite for ground layer
             sprite = arcade.Sprite(scale=4)  # Match TILE_SCALE
             sprite.texture = texture
             sprite.center_x = x
             sprite.center_y = y
 
-            # Add to appropriate list
-            if layer_name in ('obstacles', 'collisions'):
-                self.sprite_list_obstacles.append(sprite)
-                self.chunk_sprites[chunk_key].append(sprite)
-                collision_count += 1
-            elif layer_name == 'water':
-                self.sprite_list_water.append(sprite)
-                self.chunk_sprites[chunk_key].append(sprite)
-                visual_count += 1
-            else:  # ground
-                self.sprite_list_ground.append(sprite)
-                self.chunk_sprites[chunk_key].append(sprite)
-                visual_count += 1
+            self.sprite_list_ground.append(sprite)
+            self.chunk_sprites[chunk_key].append(sprite)
+            visual_count += 1
 
         # Rebuild collision after loading obstacles
         if layer_name in ('obstacles', 'collisions'):
@@ -631,10 +629,9 @@ class GameView(arcade.View):
         self.camera.use()
         self.clear((255, 255, 255))
 
-        # Draw loaded chunks (including collision textures)
+        # Draw ground (grass), then obstacles (buildings/trees)
         self.sprite_list_ground.draw()
-        self.sprite_list_obstacles.draw()  # ← Now visible with textures!
-        self.sprite_list_water.draw()
+        self.sprite_list_obstacles.draw()  # Purple/black collision blocks
 
         # Draw other players
         for key, (pid, x, y, direction, equipped) in self.other_players_positions.items():
