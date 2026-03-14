@@ -284,6 +284,7 @@ class GameClient(QuicConnectionProtocol):
 
             # Clear map and reload chunks
             self.game_view.loaded_chunks.clear()
+            self.game_view.chunk_sprites.clear()
             self.game_view.sprite_list_ground.clear()
             self.game_view.sprite_list_obstacles.clear()
             self.game_view.sprite_list_water.clear()
@@ -295,7 +296,15 @@ class GameClient(QuicConnectionProtocol):
         stream_id = self._quic.get_next_available_stream_id()
         dir_int = {"up": 1, "left": 2, "down": 3, "right": 4}.get(direction, 4)
         equipped_int = 2 if equipped == "sword" else (1 if equipped else 0)
-        packed_data = struct.pack("!IIBB", int(x), int(y), dir_int, equipped_int)
+
+        # Clamp coordinates to valid range (0 to 4,294,967,295 for unsigned int)
+        # Also clamp to world bounds
+        WORLD_WIDTH = 4800 * 16 * 4
+        WORLD_HEIGHT = 2700 * 16 * 4
+        x = max(0, min(int(x), WORLD_WIDTH))
+        y = max(0, min(int(y), WORLD_HEIGHT))
+
+        packed_data = struct.pack("!IIBB", x, y, dir_int, equipped_int)
         self._quic.send_stream_data(stream_id, b"move " + packed_data, end_stream=True)
         self.transmit()
 
@@ -389,9 +398,10 @@ class GameView(arcade.View):
         self.tmx_parser = ClientTMXParser(tmx_path)
         print(f"[MAP] ✓ Loaded TMX locally from {tmx_path}")
 
-        # Chunk management
+        # Chunk management with proper tracking
         self.CHUNK_SIZE = 16
         self.loaded_chunks = set()  # Track which chunks are loaded
+        self.chunk_sprites = {}  # {chunk_key: [sprite1, sprite2, ...]}
         self.sprite_list_ground = arcade.SpriteList()
         self.sprite_list_obstacles = arcade.SpriteList()
         self.sprite_list_water = arcade.SpriteList()
@@ -500,15 +510,18 @@ class GameView(arcade.View):
         """Convert world position to chunk coordinates"""
         TILE_SIZE = 16
         TILE_SCALE = 4
-        tile_x = world_x // (TILE_SIZE * TILE_SCALE)
-        tile_y = world_y // (TILE_SIZE * TILE_SCALE)
-        chunk_x = tile_x // self.CHUNK_SIZE
-        chunk_y = tile_y // self.CHUNK_SIZE
+        tile_x = int(world_x // (TILE_SIZE * TILE_SCALE))
+        tile_y = int(world_y // (TILE_SIZE * TILE_SCALE))
+        chunk_x = int(tile_x // self.CHUNK_SIZE)
+        chunk_y = int(tile_y // self.CHUNK_SIZE)
         return (chunk_x, chunk_y)
 
     def _load_visible_chunks(self):
-        """Load all chunks visible around player"""
+        """Load all chunks visible around player and unload distant ones"""
         cx, cy = self._get_chunk_key(self.guy_x, self.guy_y)
+
+        # Track which chunks should be loaded
+        should_be_loaded = set()
 
         # Load 5x5 grid around player
         for dx in range(-2, 3):
@@ -518,20 +531,61 @@ class GameView(arcade.View):
 
                 for layer_name in self.tmx_parser.layers.keys():
                     chunk_key = (chunk_x, chunk_y, layer_name)
+                    should_be_loaded.add(chunk_key)
 
                     if chunk_key not in self.loaded_chunks:
                         self._load_chunk(chunk_x, chunk_y, layer_name)
                         self.loaded_chunks.add(chunk_key)
 
+        # Unload chunks that are too far away (memory management)
+        chunks_to_unload = self.loaded_chunks - should_be_loaded
+        if chunks_to_unload:
+            for chunk_key in chunks_to_unload:
+                self._unload_chunk(chunk_key)
+                self.loaded_chunks.discard(chunk_key)
+
+            # Rebuild collision after unloading
+            self.collision_ig = arcade.PhysicsEngineSimple(self.guy_sprite, walls=self.sprite_list_obstacles)
+
+    def _unload_chunk(self, chunk_key):
+        """Remove sprites from a chunk to free memory"""
+        if chunk_key not in self.chunk_sprites:
+            return
+
+        sprites_to_remove = self.chunk_sprites[chunk_key]
+
+        # Remove sprites from their lists
+        for sprite in sprites_to_remove:
+            if sprite in self.sprite_list_ground:
+                self.sprite_list_ground.remove(sprite)
+            elif sprite in self.sprite_list_obstacles:
+                self.sprite_list_obstacles.remove(sprite)
+            elif sprite in self.sprite_list_water:
+                self.sprite_list_water.remove(sprite)
+
+        # Clear tracking
+        del self.chunk_sprites[chunk_key]
+
     def _load_chunk(self, chunk_x, chunk_y, layer_name):
         """Load a specific chunk from TMX"""
+        chunk_key = (chunk_x, chunk_y, layer_name)
         sprites = self.tmx_parser.get_chunk(chunk_x, chunk_y, layer_name, self.CHUNK_SIZE)
 
+        TILE_PIXEL_SIZE = 64  # 16 * 4 (TILE_SIZE * TILE_SCALE)
+
+        collision_count = 0
+        visual_count = 0
+
+        # Track sprites for this chunk
+        self.chunk_sprites[chunk_key] = []
+
         for sprite_data in sprites:
-            x, y = sprite_data['x'], sprite_data['y']
+            # TMX gives top-left corner, arcade needs center
+            x = sprite_data['x'] + TILE_PIXEL_SIZE // 2
+            y = sprite_data['y'] + TILE_PIXEL_SIZE // 2
             texture_path = sprite_data['texture']
 
-            # Load texture (cached)
+            # Load texture (all sprites now use textures)
             if texture_path not in self.texture_cache:
                 try:
                     self.texture_cache[texture_path] = arcade.load_texture(texture_path)
@@ -541,22 +595,34 @@ class GameView(arcade.View):
 
             texture = self.texture_cache[texture_path]
 
-            # Create sprite
+            # Create sprite with texture
             sprite = arcade.Sprite(scale=4)  # Match TILE_SCALE
             sprite.texture = texture
-            sprite.position = (x, y)
+            sprite.center_x = x
+            sprite.center_y = y
 
             # Add to appropriate list
             if layer_name in ('obstacles', 'collisions'):
                 self.sprite_list_obstacles.append(sprite)
+                self.chunk_sprites[chunk_key].append(sprite)
+                collision_count += 1
             elif layer_name == 'water':
                 self.sprite_list_water.append(sprite)
+                self.chunk_sprites[chunk_key].append(sprite)
+                visual_count += 1
             else:  # ground
                 self.sprite_list_ground.append(sprite)
+                self.chunk_sprites[chunk_key].append(sprite)
+                visual_count += 1
 
         # Rebuild collision after loading obstacles
         if layer_name in ('obstacles', 'collisions'):
             self.collision_ig = arcade.PhysicsEngineSimple(self.guy_sprite, walls=self.sprite_list_obstacles)
+            if collision_count > 0:
+                print(
+                    f"[CHUNK] Loaded ({chunk_x}, {chunk_y}, {layer_name}): {collision_count} collision tiles, total obstacles: {len(self.sprite_list_obstacles)}")
+        elif visual_count > 0:
+            print(f"[CHUNK] Loaded ({chunk_x}, {chunk_y}, {layer_name}): {visual_count} visual tiles")
 
     # ──────────────────────────────────────────────────────────────────────
     # DRAWING
@@ -565,9 +631,9 @@ class GameView(arcade.View):
         self.camera.use()
         self.clear((255, 255, 255))
 
-        # Draw loaded chunks
+        # Draw loaded chunks (including collision textures)
         self.sprite_list_ground.draw()
-        self.sprite_list_obstacles.draw()
+        self.sprite_list_obstacles.draw()  # ← Now visible with textures!
         self.sprite_list_water.draw()
 
         # Draw other players
@@ -868,7 +934,18 @@ class GameView(arcade.View):
 
         self.collision_ig.update()
 
+        # Get position and validate it's in bounds
         self.guy_x, self.guy_y = self.guy_sprite.position
+
+        # Clamp to world bounds (collision can sometimes push sprite out of bounds)
+        WORLD_WIDTH = 4800 * 16 * 4
+        WORLD_HEIGHT = 2700 * 16 * 4
+        self.guy_x = max(0, min(self.guy_x, WORLD_WIDTH))
+        self.guy_y = max(0, min(self.guy_y, WORLD_HEIGHT))
+
+        # Update sprite position if we clamped it
+        if self.guy_sprite.position != (self.guy_x, self.guy_y):
+            self.guy_sprite.position = (self.guy_x, self.guy_y)
 
         # Load new chunks if player moved to new chunk
         self._load_visible_chunks()

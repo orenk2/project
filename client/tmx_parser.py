@@ -148,11 +148,28 @@ class ClientTMXParser:
 
         sprites = []
 
+        # Ensure chunk coordinates are integers
+        chunk_x = int(chunk_x)
+        chunk_y = int(chunk_y)
+        chunk_size = int(chunk_size)
+
         # Calculate tile range for this chunk
         start_tile_x = chunk_x * chunk_size
         start_tile_y = chunk_y * chunk_size
-        end_tile_x = min(start_tile_x + chunk_size, self.map_width)
-        end_tile_y = min(start_tile_y + chunk_size, self.map_height)
+        end_tile_x = start_tile_x + chunk_size
+        end_tile_y = start_tile_y + chunk_size
+
+        # Clamp to valid map bounds (don't allow negative indices)
+        start_tile_x = max(0, start_tile_x)
+        start_tile_y = max(0, start_tile_y)
+        end_tile_x = min(end_tile_x, self.map_width)
+        end_tile_y = min(end_tile_y, self.map_height)
+
+        # If chunk is completely outside map bounds, return empty
+        if start_tile_x >= self.map_width or start_tile_y >= self.map_height:
+            return []
+        if end_tile_x <= 0 or end_tile_y <= 0:
+            return []
 
         # Tile rendering scale
         TILE_SCALE = 4
@@ -175,6 +192,10 @@ class ClientTMXParser:
                 # Calculate world position
                 world_x = tx * self.tile_width * TILE_SCALE
                 world_y = ty * self.tile_height * TILE_SCALE
+
+                # Debug: log first few collision tiles
+                if layer_name == 'collisions' and len(sprites) < 3:
+                    print(f"[TMX DEBUG] Chunk({chunk_x},{chunk_y}) Tile({tx},{ty}) -> World({world_x},{world_y})")
 
                 sprites.append({
                     'x': world_x,

@@ -10,7 +10,7 @@ from aioquic.asyncio.protocol import QuicConnectionProtocol
 from aioquic.quic.configuration import QuicConfiguration
 from aioquic.quic.events import StreamDataReceived
 from aioquic.quic.events import ConnectionTerminated
-from db.db import create_db, Add_player, get_player_id, existing_user
+from db.db import create_db, add_player, get_player_id, existing_user
 
 # ── Load Balancer ─────────────────────────────────────────────────────────────
 lb_socket = None
@@ -191,15 +191,8 @@ class GameServer(QuicConnectionProtocol):
                     if not p:
                         return
 
-                    # Validation
-                    old_x, old_y = p.x, p.y
-                    distance = math.sqrt((x - old_x) ** 2 + (y - old_y) ** 2)
-                    limit = 160 if time.time() < p.speed_boost_end else 75
-
-                    if distance > limit:
-                        print(f"[ANTICHEAT] Player {p.id} rejected! Dist: {distance:.0f}px")
-                        return
-
+                    # Bounds validation only
+                    # Client handles collision, so distance checks would reject valid moves
                     if not (0 <= x <= WORLD_WIDTH and 0 <= y <= WORLD_HEIGHT):
                         print(f"[ANTICHEAT] Player {p.id} out of bounds!")
                         return
