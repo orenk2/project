@@ -510,6 +510,8 @@ class GameView(arcade.View):
         self._world_player_hitboxes = []
         self._inventory_slot_rects = []
         self._ui_buttons = []
+        self._prev_other_positions = {}      # pid -> (x, y)
+        self._other_moving_timer = {}        # pid -> seconds remaining of "is moving" grace period
 
         self.my_pid = getattr(self.protocol, "player_id", None)
         self.my_username = getattr(self.protocol, "username", None)
@@ -1217,7 +1219,41 @@ class GameView(arcade.View):
         self.guy_x, self.guy_y = self.guy_sprite.position
 
         # --- Player animations ---
-        self.player_list.update_animation(delta_time)
+        # Only update local player via guy_sprite directly; other players are handled below
+        self.guy_sprite.update_animation(delta_time)
+        MOVING_GRACE = 0.12  # seconds — slightly longer than one server tick (0.05 s)
+
+        for key, (pid, x, y, direction, equipped) in self.other_players_positions.items():
+            if pid == player_id:
+                continue
+            if pid not in self.other_sprites:
+                continue
+
+            prev = self._prev_other_positions.get(pid)
+            if prev != (x, y):                          # position changed → reset grace timer
+                self._other_moving_timer[pid] = MOVING_GRACE
+            self._prev_other_positions[pid] = (x, y)
+
+            timer = self._other_moving_timer.get(pid, 0.0)
+            is_moving = timer > 0.0
+            if is_moving:
+                self._other_moving_timer[pid] = max(0.0, timer - delta_time)
+
+            sprite = self.other_sprites[pid]["sprite"]
+            anim = self.anim_from_dir(direction)
+            if sprite.animation != anim:
+                sprite.animation = anim
+            if is_moving:
+                sprite.update_animation(delta_time)
+            else:
+                sprite.texture = anim.keyframes[0].texture
+
+        # Clean up entries for players who left
+        gone = set(self._prev_other_positions) - {pid for _, (pid, *_) in self.other_players_positions.items()}
+        for pid in gone:
+            self._prev_other_positions.pop(pid, None)
+            self._other_moving_timer.pop(pid, None)
+
         moving = any(self.directions.values())
         if moving:
             for d, anim in (("left", self.lAnimation), ("right", self.rAnimation),
