@@ -217,7 +217,6 @@ class GameServer(QuicConnectionProtocol):
                     p = players.get(self)
                     if not p or p.id is None:
                         # Reject moves from players who haven't logged in yet
-                        print(f"[MOVE] Rejected move from unauthenticated connection")
                         return
 
                     current_time = time.time()
@@ -225,8 +224,6 @@ class GameServer(QuicConnectionProtocol):
                     # Skip anti-cheat for 1 second after login (zone migration grace period)
                     time_since_login = current_time - p.login_time
                     if time_since_login < 1.0:
-                        print(
-                            f"[ANTICHEAT] Skipping check for player {p.id} (grace period: {time_since_login:.3f}s since login)")
                         p.x, p.y, p.direction, p.equipped = x, y, direction, equipped
                         p.last_move_time = current_time
                         return
@@ -463,12 +460,7 @@ async def main():
             except Exception:
                 traceback.print_exc()
 
-    print("=" * 60)
-    print("MERGED SERVER - CLIENT-SIDE MAP + ANTI-CHEAT + UI")
-    print("=" * 60)
-    print("[INIT] Server handles: game state, anti-cheat, HP, monsters")
-    print("[INIT] Client handles: TMX map loading, chunk management")
-    print("[INIT] Load balancer: zone migration, mirroring")
+    print(f"[SERVER] Started on port {SERVER_PORT}")
 
     config = QuicConfiguration(is_client=False)
     config.load_cert_chain(certfile="cert.pem", keyfile="key.pem")

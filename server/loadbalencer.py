@@ -109,7 +109,6 @@ def handle_player_position(pid, x, y, reporting_port):
                     # STEP 1: Drop mirror to target server (it's about to become primary!)
                     if pid in player_mirror and player_mirror[pid] == core_port:
                         send_drop_to_server(pid, core_port)
-                        print(f"[LB] Dropped mirror to {core_port} before AUTHORITY (will become primary)")
                         del player_mirror[pid]
                         if pid in player_mirror_exit_ticks:
                             del player_mirror_exit_ticks[pid]
@@ -117,12 +116,10 @@ def handle_player_position(pid, x, y, reporting_port):
                     # STEP 2: Send AUTHORITY to redirect client
                     send_authority(pid, core_port, reporting_port)
                     player_authority_cooldown[pid] = current_time
+                    print(f"[LB] Player {pid}: {reporting_port} → {core_port}")
 
                     # STEP 3: Update primary server
                     player_primary[pid] = core_port
-                else:
-                    # Skip - we just sent AUTHORITY recently
-                    print(f"[LB] Skipping AUTHORITY for player {pid} (cooldown active)")
             else:
                 # Already on correct server, just update
                 player_primary[pid] = core_port
@@ -132,7 +129,6 @@ def handle_player_position(pid, x, y, reporting_port):
     if overlap_ports:
         mirror_port = overlap_ports[0]
         if player_mirror.get(pid) != mirror_port:
-            print(f"[LB] Creating MIRROR for player {pid} to port {mirror_port}")
             player_mirror[pid] = mirror_port
             send_mirror(pid, mirror_port)
             # Reset drop counter when entering overlap zone
@@ -145,7 +141,6 @@ def handle_player_position(pid, x, y, reporting_port):
             if player_mirror_exit_ticks[pid] >= 5:
                 mirror_port = player_mirror[pid]
                 send_drop_to_server(pid, mirror_port)  # Drop on mirror server, not primary!
-                print(f"[LB] Dropped mirror on server {mirror_port}")
                 del player_mirror[pid]
                 del player_mirror_exit_ticks[pid]
     # ──────────────────────────────────────────────────────────────────────────
@@ -155,7 +150,6 @@ def send_drop(pid, port):
     primary_port = player_primary.get(pid)
     if primary_port and primary_port in connected_servers:
         msg = f"DROP:{pid}\n"
-        print(f"[LB] sending to server {primary_port}: DROP:{pid}")
         connected_servers[primary_port].send(msg.encode())
 
 
@@ -163,7 +157,6 @@ def send_drop_to_server(pid, target_port):
     """Send DROP command directly to a specific server port"""
     if target_port in connected_servers:
         msg = f"DROP:{pid}\n"
-        print(f"[LB] sending DROP to server {target_port} for player {pid}")
         connected_servers[target_port].send(msg.encode())
 
 
@@ -174,7 +167,6 @@ def send_authority(pid, new_port, from_port):
     """
     if from_port in connected_servers:
         msg = f"AUTHORITY:{pid}:{new_port}\n"
-        print(f"[LB] sending to server {from_port}: AUTHORITY:{pid}:{new_port}")
         connected_servers[from_port].send(msg.encode())
 
 
@@ -182,7 +174,6 @@ def send_mirror(pid, mirror_port):
     primary_port = player_primary.get(pid)
     if primary_port and primary_port in connected_servers:
         msg = f"MIRROR:{pid}:{mirror_port}\n"
-        print(f"[LB] sending to server {primary_port}: MIRROR:{pid}:{mirror_port}")
         connected_servers[primary_port].send(msg.encode())
 
 
@@ -241,8 +232,6 @@ def adjust_regions():
 
 
 def process_message(msg, conn):
-    print("Received:", msg)
-
     if msg.startswith("REGISTER"):
         port = int(msg.split(":")[1])
         connected_servers[port] = conn

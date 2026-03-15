@@ -277,20 +277,16 @@ class GameClient(QuicConnectionProtocol):
         protocol.send_login(self.username, self.password)
 
     async def reconnect(self, new_port):
-        print(f"[RECONNECT] Starting reconnection to port {new_port}")
-
         # Close old connection FIRST (before creating new connection)
         if self.game_view:
             old_protocol = self.game_view.protocol
 
             # Close mirror if it exists
             if old_protocol.mirror_protocol:
-                print(f"[RECONNECT] Closing mirror connection")
                 old_protocol.mirror_protocol._quic.close()
                 old_protocol.mirror_protocol = None
 
             # Close old primary connection immediately
-            print(f"[RECONNECT] Closing old primary connection")
             old_protocol._quic.close()
 
             # Wait a moment for close to process
@@ -306,7 +302,6 @@ class GameClient(QuicConnectionProtocol):
         protocol = await connection_manager.__aenter__()
         protocol.connection_manager = connection_manager  # Keep alive!
         protocol.mirror_protocol = None  # Initialize - no mirror yet
-        print(f"[RECONNECT] Created new connection to {new_port}")
 
         if self.game_view:
             # IMPORTANT: Save current position BEFORE switching protocols
@@ -324,16 +319,13 @@ class GameClient(QuicConnectionProtocol):
             # Login first
             stream_id = protocol._quic.get_next_available_stream_id()
             msg = f"login {self.username} {self.password}".encode()
-            print(f"[RECONNECT] Logging in to {new_port} as {self.username}")
             protocol._quic.send_stream_data(stream_id, msg, end_stream=False)
             protocol.transmit()
 
             # Wait for login to complete (server sets login_time for grace period)
             await asyncio.sleep(0.1)
 
-            # CRITICAL: Send position multiple times to establish location on new server
-            # This prevents load balancer from thinking we're still in overlap zone
-            print(f"[RECONNECT] Sending current position ({current_x}, {current_y}) to new server")
+            # Send position multiple times to establish location on new server
             for i in range(5):
                 protocol.send_coordinates(current_x, current_y, current_direction, current_equipped)
                 await asyncio.sleep(0.02)  # Small delay between updates
@@ -342,7 +334,6 @@ class GameClient(QuicConnectionProtocol):
             self.game_view.guy_x = current_x
             self.game_view.guy_y = current_y
             self.game_view.guy_sprite.position = (current_x, current_y)
-            print(f"[RECONNECT] Kept position at ({current_x}, {current_y})")
 
             # Clear map and reload chunks at current position
             self.game_view.loaded_chunks.clear()
@@ -351,9 +342,7 @@ class GameClient(QuicConnectionProtocol):
             self.game_view.sprite_list_obstacles.clear()
             self.game_view._load_visible_chunks()
 
-            print(f"[RECONNECT] Updated game_view.protocol")
-
-        print(f"[RECONNECT] Reconnection complete")
+        print(f"[RECONNECT] Migrated to server {new_port}")
 
     def send_coordinates(self, x, y, direction, equipped):
         stream_id = self._quic.get_next_available_stream_id()
