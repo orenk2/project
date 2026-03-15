@@ -10,7 +10,7 @@ from aioquic.asyncio.protocol import QuicConnectionProtocol
 from aioquic.quic.configuration import QuicConfiguration
 from aioquic.quic.events import StreamDataReceived
 from aioquic.quic.events import ConnectionTerminated
-from db.db import create_db, add_player, get_player_id, existing_user
+from db.db import create_db, add_player, get_player_id, existing_user, load_inventory
 
 # ── Load Balancer ─────────────────────────────────────────────────────────────
 lb_socket = None
@@ -29,13 +29,11 @@ COOLDOWN_TIMES = {
     "shield": 12.0
 }
 
+# Monsters with weapon types
 monsters = {
-    1: (1850, 2100, 5, 225),
-    2: (1550, 2000, 5, 175),
+    -1: (1850, 2100, 5, 225, "close", 0),  # mid: (x, y, dir, speed, type, last_attack)
+    -2: (1550, 2000, 5, 120, "far", 0),
 }
-
-WORLD_WIDTH = 4800 * 16 * 4
-WORLD_HEIGHT = 2700 * 16 * 4
 
 
 class Players:
@@ -64,13 +62,17 @@ players = Players()
 class Player:
     def __init__(self, player_id):
         self.id = player_id
+        self.username = None
         self.x = 1700
         self.y = 2100
+        self.hp = 100
         self.direction = 3
         self.equipped = 0
         self.inventory = [0] * 5
         self.skill_cooldowns = {"speed_boost": 0, "life_boost": 0, "shield": 0}
         self.speed_boost_end = 0
+        self.last_move_time = time.time()
+        self.login_time = 0  # Track when player logged in for anti-cheat grace period
 
     def add_item(self, item):
         for i in range(5):
@@ -99,7 +101,18 @@ class GameServer(QuicConnectionProtocol):
         super().connection_made(transport)
         connected_clients.add(self)
         players.add(self)
+        self._broadcast_stream_id = self._quic.get_next_available_stream_id()
         print(f"[CONNECT] Client connected. Total: {len(connected_clients)}")
+
+    def kick_player(self, pid):
+        kick_msg = b"kicked_for_cheating"
+        stream_id = self._quic.get_next_available_stream_id()
+        self._quic.send_stream_data(stream_id, kick_msg, end_stream=True)
+        self.transmit()
+        print(f"[KICK] Sent kick message to player {pid}. Closing connection...")
+        self.close()
+        connected_clients.discard(self)
+        players.remove(self)
 
     def quic_event_received(self, event):
         try:
@@ -123,8 +136,12 @@ class GameServer(QuicConnectionProtocol):
                 if data.startswith(b"chat"):
                     header, length = struct.unpack("!4sH", data[:6])
                     message = data[6:6 + length].decode("utf-8")
-                    print(message)
-                    self.broadcast_chat(message)
+                    p = players.get(self)
+                    sender = (p.username if p and p.username else
+                              (f"Player{p.id}" if p and p.id is not None else "Unknown"))
+                    full_msg = f"{sender}: {message}"
+                    print(full_msg)
+                    self.broadcast_chat(full_msg)
                     return
 
                 if data.startswith(b"login "):
@@ -146,7 +163,12 @@ class GameServer(QuicConnectionProtocol):
                     if got_in:
                         p = players.get(self)
                         p.id = new_id
-                        print(f"[LOGIN] Player {new_id} logged in")
+                        p.last_move_time = time.time()
+                        p.login_time = time.time()  # Set login time for anti-cheat grace period
+                        p.x, p.y = 1700, 2100
+                        p.username = username
+                        p.inventory = load_inventory(new_id)
+                        print(f"[LOGIN] Player {new_id} ({username}) logged in")
                     msg = f"login {got_in} {new_id}".encode()
                     self._quic.send_stream_data(event.stream_id, msg, end_stream=False)
                     self.transmit()
@@ -166,7 +188,8 @@ class GameServer(QuicConnectionProtocol):
                     self._quic.send_stream_data(event.stream_id, msg, end_stream=False)
                     self.transmit()
                     if confirmed:
-                        Add_player(username, password)
+                        player_new_id = add_player(username, password)
+                        print(f"[SIGNUP] New player: {player_new_id}")
 
                 elif data.startswith(b"skill "):
                     skill_name = data[6:].decode()
@@ -181,20 +204,49 @@ class GameServer(QuicConnectionProtocol):
                     p.skill_cooldowns[skill_name] = current_time
                     if skill_name == "speed_boost":
                         p.speed_boost_end = current_time + 4.5
+                    elif skill_name == "life_boost":
+                        p.hp = min(100, p.hp + 20)
+                    elif skill_name == "shield":
+                        pass  # Client handles visual
 
                 elif data.startswith(b"move "):
                     payload = data[5:]
-                    if len(payload) != 10:
+                    if len(payload) != 10:  # Changed from 6 to 10 bytes (IIBB)
                         return
-                    x, y, direction, equipped = struct.unpack("!IIBB", payload)
+                    x, y, direction, equipped = struct.unpack("!IIBB", payload)  # Changed from hhBB
                     p = players.get(self)
-                    if not p:
+                    if not p or p.id is None:
+                        # Reject moves from players who haven't logged in yet
+                        print(f"[MOVE] Rejected move from unauthenticated connection")
                         return
 
-                    # Bounds validation only
-                    # Client handles collision, so distance checks would reject valid moves
-                    if not (0 <= x <= WORLD_WIDTH and 0 <= y <= WORLD_HEIGHT):
-                        print(f"[ANTICHEAT] Player {p.id} out of bounds!")
+                    current_time = time.time()
+
+                    # Skip anti-cheat for 1 second after login (zone migration grace period)
+                    time_since_login = current_time - p.login_time
+                    if time_since_login < 1.0:
+                        print(
+                            f"[ANTICHEAT] Skipping check for player {p.id} (grace period: {time_since_login:.3f}s since login)")
+                        p.x, p.y, p.direction, p.equipped = x, y, direction, equipped
+                        p.last_move_time = current_time
+                        return
+
+                    dt = current_time - p.last_move_time
+                    p.last_move_time = current_time
+
+                    # Dynamic speed limit based on dt
+                    max_pixels_per_second = 1300 if current_time < p.speed_boost_end else 850
+                    dynamic_limit = (max_pixels_per_second * dt) + 20
+
+                    old_x, old_y = p.x, p.y
+                    deltax = x - old_x
+                    deltay = y - old_y
+                    distance = math.sqrt(deltax ** 2 + deltay ** 2)
+
+                    if distance > dynamic_limit:
+                        print(
+                            f"[ANTICHEAT] Kicking Player {p.id}: {distance:.2f}px in {dt:.4f}s (Limit: {dynamic_limit:.2f})")
+                        self.kick_player(p.id)
                         return
 
                     p.x, p.y, p.direction, p.equipped = x, y, direction, equipped
@@ -246,56 +298,82 @@ class GameServer(QuicConnectionProtocol):
     def broadcast_chat(self, chat):
         data = f"chat {chat}".encode()
         for client in connected_clients:
-            stream_id = client._quic.get_next_available_stream_id()
-            client._quic.send_stream_data(stream_id, data, end_stream=False)
+            client._quic.send_stream_data(client._broadcast_stream_id, data, end_stream=False)
         for client in connected_clients:
             client.transmit()
 
     @staticmethod
     def tick_bullets():
         to_remove = []
-        for bid, (pid, x, y, direction, ticks) in server_bullets.items():
-            speed = 10
-            if direction == 1:
-                y += speed
-            elif direction == 2:
-                x -= speed
-            elif direction == 3:
-                y -= speed
-            elif direction == 4:
-                x += speed
+        for bid, (id, x, y, direction, ticks) in server_bullets.items():
+            speed = 25
+            if id >= 0:
+                if direction == 1:
+                    y += speed
+                elif direction == 2:
+                    x -= speed
+                elif direction == 3:
+                    y -= speed
+                elif direction == 4:
+                    x += speed
+            else:  # Monster bullet
+                angle = math.radians(direction)
+                x += speed * math.cos(angle)
+                y += speed * math.sin(angle)
             new_ticks = ticks - 1
             if new_ticks <= 0:
                 to_remove.append(bid)
             else:
-                server_bullets[bid] = (pid, x, y, direction, new_ticks)
+                server_bullets[bid] = (id, x, y, direction, new_ticks)
         for bid in to_remove:
             del server_bullets[bid]
 
     @staticmethod
     def tick_sword_swings():
         to_remove = []
-        for sid, (pid, direction, ticks) in server_sword_swings.items():
+        for sid, (id, direction, ticks) in server_sword_swings.items():
             new_ticks = ticks - 1
             if new_ticks <= 0:
                 to_remove.append(sid)
             else:
-                server_sword_swings[sid] = (pid, direction, new_ticks)
+                server_sword_swings[sid] = (id, direction, new_ticks)
         for sid in to_remove:
             del server_sword_swings[sid]
+
+    @staticmethod
+    def handle_monster_attack(mid, mtype, mx, my, dx, dy):
+        angle = math.atan2(dy, dx)
+        angle_deg = math.degrees(angle)
+        if -45 <= angle_deg <= 45:
+            mondir = 4
+        elif 45 < angle_deg <= 135:
+            mondir = 1
+        elif -135 <= angle_deg < -45:
+            mondir = 3
+        else:
+            mondir = 2
+        if mtype == "far":
+            global bullet_id_counter
+            bullet_id_counter += 1
+            server_bullets[bullet_id_counter] = (mid, mx, my, angle_deg, 30)
+        else:
+            global sword_id_counter
+            sword_id_counter += 1
+            server_sword_swings[sword_id_counter] = (mid, mondir, 3)
+        return mondir
 
     @staticmethod
     def update_monsters_pos(dt):
         active_players = [p for p in players.all() if p.id is not None]
         if not active_players:
             return
-        for mid, (xm, ym, dirm, speed) in list(monsters.items()):
+        for mid, (mx, my, mondir, speed, mtype, last_attack) in list(monsters.items()):
             closest_distance = None
             closest_dx = 0
             closest_dy = 0
             for p in active_players:
-                dx = p.x - xm
-                dy = p.y - ym
+                dx = p.x - mx
+                dy = p.y - my
                 distance = math.hypot(dx, dy)
                 if closest_distance is None or distance < closest_distance:
                     closest_distance = distance
@@ -303,45 +381,55 @@ class GameServer(QuicConnectionProtocol):
                     closest_dy = dy
             dx = closest_dx
             dy = closest_dy
-            if dx == 0 and dy == 0:
-                dirm = 3
+            now = time.time()
+            if (mtype == "close" and closest_distance <= 40) or (mtype == "far" and closest_distance <= 300):
+                if now - last_attack >= 0.5:
+                    mondir = GameServer.handle_monster_attack(mid, mtype, mx, my, dx, dy)
+                    last_attack = now
+            elif dx == 0 and dy == 0:
+                mondir = 3
             elif abs(dx) >= abs(dy):
                 if dx > 0:
-                    dirm = 4
-                    xm += speed * dt
+                    mondir = 4
+                    mx += speed * dt
                 else:
-                    dirm = 2
-                    xm -= speed * dt
+                    mondir = 2
+                    mx -= speed * dt
             else:
                 if dy > 0:
-                    dirm = 1
-                    ym += speed * dt
+                    mondir = 1
+                    my += speed * dt
                 else:
-                    dirm = 3
-                    ym -= speed * dt
-            monsters[mid] = (round(xm, 2), round(ym, 2), dirm, speed)
+                    mondir = 3
+                    my -= speed * dt
+            monsters[mid] = (round(mx, 2), round(my, 2), mondir, speed, mtype, last_attack)
 
     @staticmethod
     def build_state_packet() -> bytes:
+        # Players with HP - using unsigned ints for coordinates
         player_list = [p for p in players.all() if p.id is not None]
         player_data = struct.pack("!H", len(player_list))
         for p in player_list:
-            player_data += struct.pack("!IIIBB", p.id, p.x, p.y, p.direction, p.equipped)
+            player_data += struct.pack("!IIIBBh", p.id, p.x, p.y, p.direction, p.equipped, p.hp)  # Changed hhBB to IIBB
 
+        # Bullets - using unsigned ints for coordinates
         bullet_list = list(server_bullets.items())
         bullet_data = struct.pack("!H", len(bullet_list))
-        for bid, (pid, x, y, direction, _) in bullet_list:
-            bullet_data += struct.pack("!IIIIB", bid, pid, x, y, direction)
+        for bid, (id, x, y, direction, _) in bullet_list:
+            bullet_data += struct.pack("!IiIIf", bid, id, round(x), round(y), direction)  # Changed from Iihhf
 
+        # Sword swings
         sword_list = list(server_sword_swings.items())
         sword_data = struct.pack("!H", len(sword_list))
-        for sid, (pid, direction, _) in sword_list:
-            sword_data += struct.pack("!IIB", sid, pid, direction)
+        for sid, (id, direction, _) in sword_list:
+            sword_data += struct.pack("!IiB", sid, id, direction)
 
+        # Monsters with type
         monster_list = list(monsters.items())
         monster_data = struct.pack("!H", len(monster_list))
-        for mid, (x, y, direction, _) in monster_list:
-            monster_data += struct.pack("!IffB", mid, x, y, direction)
+        for mid, (x, y, direction, _, mtype, _) in monster_list:
+            mtype_int = 2 if mtype == "far" else 1
+            monster_data += struct.pack("!iffBB", mid, x, y, direction, mtype_int)
 
         return b"\x01" + player_data + bullet_data + sword_data + monster_data
 
@@ -359,8 +447,7 @@ async def main():
                     GameServer.update_monsters_pos(dt)
                     packet = GameServer.build_state_packet()
                     for client in connected_clients:
-                        stream_id = client._quic.get_next_available_stream_id()
-                        client._quic.send_stream_data(stream_id, packet, end_stream=False)
+                        client._quic.send_stream_data(client._broadcast_stream_id, packet, end_stream=False)
                     for client in connected_clients:
                         client.transmit()
 
@@ -377,11 +464,11 @@ async def main():
                 traceback.print_exc()
 
     print("=" * 60)
-    print("SIMPLIFIED SERVER - CLIENT-SIDE MAP RENDERING")
+    print("MERGED SERVER - CLIENT-SIDE MAP + ANTI-CHEAT + UI")
     print("=" * 60)
-    print("[INIT] Server only handles game state")
-    print("[INIT] Client loads TMX and renders map locally")
-    print("[INIT] Much better scalability!")
+    print("[INIT] Server handles: game state, anti-cheat, HP, monsters")
+    print("[INIT] Client handles: TMX map loading, chunk management")
+    print("[INIT] Load balancer: zone migration, mirroring")
 
     config = QuicConfiguration(is_client=False)
     config.load_cert_chain(certfile="cert.pem", keyfile="key.pem")
@@ -414,6 +501,7 @@ def connect_to_load_balancer(my_port):
                     if msg.startswith("AUTHORITY"):
                         parts = msg.split(":")
                         pid, new_port = int(parts[1]), int(parts[2])
+                        print(f"[LB] Received AUTHORITY: redirect player {pid} to port {new_port}")
                         for proto in list(connected_clients):
                             p = players.get(proto)
                             if p and p.id == pid:
@@ -421,6 +509,7 @@ def connect_to_load_balancer(my_port):
                                 proto._quic.send_stream_data(stream_id, f"connect_to {new_port}".encode(),
                                                              end_stream=True)
                                 proto.transmit()
+                                print(f"[LB] Sent connect_to {new_port} to player {pid}")
 
                     elif msg.startswith("MIRROR"):
                         parts = msg.split(":")
@@ -436,12 +525,13 @@ def connect_to_load_balancer(my_port):
                     elif msg.startswith("DROP"):
                         parts = msg.split(":")
                         pid = int(parts[1])
+                        print(f"[LB] Received DROP for player {pid}")
                         for proto in list(connected_clients):
                             p = players.get(proto)
                             if p and p.id == pid:
-                                stream_id = proto._quic.get_next_available_stream_id()
-                                proto._quic.send_stream_data(stream_id, b"drop_mirror", end_stream=True)
-                                proto.transmit()
+                                print(f"[DROP] Closing connection for player {pid}")
+                                proto._quic.close()
+                                break
 
         except Exception as e:
             print("[LB] Lost connection, retrying...", e)
