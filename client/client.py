@@ -1377,7 +1377,7 @@ async def main():
         except tk.TclError:
             pass
 
-        window = arcade.Window(title="tamar hamalca", fullscreen=False)
+        window = arcade.Window(title="הפועל זונה", fullscreen=False)
         game_view = GameView(protocol)
         protocol.game_view = game_view
         window.show_view(game_view)
