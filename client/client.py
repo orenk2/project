@@ -41,6 +41,10 @@ player_id: int
 
 inventory = {0: 0, 1: 0, 2: 0, 3: 0, 4: 0}
 
+def play_gun_sound():
+    gun_sound = arcade.load_sound("sounds/voice.wav")
+    arcade.play_sound(gun_sound, volume=1.0)
+
 
 def print_inventory():
     print("inventory is:")
@@ -1022,6 +1026,7 @@ class GameView(arcade.View):
                                            "sword" if self.sword_equipped else False)
         if symbol == arcade.key.SPACE and self.gun_equipped:
             self.shoot_bullet()
+            play_gun_sound()
         if symbol == arcade.key.SPACE and self.sword_equipped and not self.sword_swinging:
             self.sword_swinging = True
             self.sword_swing_progress = 0.0
