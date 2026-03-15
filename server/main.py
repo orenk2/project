@@ -1,26 +1,25 @@
 import asyncio
+import socket
+import threading
 import traceback
 import time
+import struct
+import math
 from aioquic.asyncio import serve
 from aioquic.asyncio.protocol import QuicConnectionProtocol
 from aioquic.quic.configuration import QuicConfiguration
 from aioquic.quic.events import StreamDataReceived
 from aioquic.quic.events import ConnectionTerminated
-from db.db import create_db
-from db.db import add_player
-from db.db import get_player_id
-from db.db import existing_user
-from db.db import load_inventory
-import struct
-import math
+from db.db import create_db, add_player, get_player_id, existing_user, load_inventory
+
+# ── Load Balancer ─────────────────────────────────────────────────────────────
+lb_socket = None
+SERVER_PORT = 9999
+# ──────────────────────────────────────────────────────────────────────────────
 
 connected_clients = set()
-
-# { bullet_id: (owner_pid, x, y, direction, lifespan_ticks) }
 server_bullets = {}
 bullet_id_counter = 0
-
-# { sword_id: (owner_pid, direction, lifespan_ticks) }
 server_sword_swings = {}
 sword_id_counter = 0
 
@@ -30,6 +29,7 @@ COOLDOWN_TIMES = {
     "shield": 12.0
 }
 
+# Monsters with weapon types
 monsters = {
     -1: (1850, 2100, 5, 225, "close", 0),  # mid: (x, y, dir, speed, type, last_attack)
     -2: (1550, 2000, 5, 120, "far", 0),
@@ -50,7 +50,7 @@ class Players:
         return self._players.get(connection)
 
     def all(self):
-        return self._players.values()
+        return list(self._players.values())
 
     def id_exists(self, pid):
         return any(p.id == pid for p in self._players.values())
@@ -62,16 +62,17 @@ players = Players()
 class Player:
     def __init__(self, player_id):
         self.id = player_id
-        self.username = None           # ← merged from UI branch
+        self.username = None
         self.x = 1700
         self.y = 2100
-        self.hp = 100                  # ← merged from UI branch
+        self.hp = 100
         self.direction = 3
-        self.equipped = 0              # 0=none, 1=gun, 2=sword
+        self.equipped = 0
         self.inventory = [0] * 5
         self.skill_cooldowns = {"speed_boost": 0, "life_boost": 0, "shield": 0}
         self.speed_boost_end = 0
         self.last_move_time = time.time()
+        self.login_time = 0  # Track when player logged in for anti-cheat grace period
 
     def add_item(self, item):
         for i in range(5):
@@ -94,199 +95,188 @@ class Player:
             return True
         return False
 
-    def print_inventory(self):
-        print("inventory is:", self.inventory, flush=True)
-
 
 class GameServer(QuicConnectionProtocol):
     def connection_made(self, transport):
         super().connection_made(transport)
         connected_clients.add(self)
         players.add(self)
-        # Assign a dedicated broadcast stream once — reused every tick
         self._broadcast_stream_id = self._quic.get_next_available_stream_id()
-        print(f"Client connected. Total: {len(connected_clients)}")
+        print(f"[CONNECT] Client connected. Total: {len(connected_clients)}")
 
     def kick_player(self, pid):
-        # שליחת הודעה מיוחדת ללקוח כדי שיציג מסך Game Over
         kick_msg = b"kicked_for_cheating"
-        # אנחנו פותחים סטרים זמני רק כדי לשלוח את סיבת הגירוש
         stream_id = self._quic.get_next_available_stream_id()
         self._quic.send_stream_data(stream_id, kick_msg, end_stream=True)
         self.transmit()
-
-        print(f"Sent kick message to player {pid}. Closing connection...")
-
-        # מחכים רגע קטן שההודעה תישלח ואז סוגרים
+        print(f"[KICK] Sent kick message to player {pid}. Closing connection...")
         self.close()
         connected_clients.discard(self)
         players.remove(self)
 
     def quic_event_received(self, event):
-        if isinstance(event, ConnectionTerminated):
-            p = players.get(self)
-            if p:
-                to_remove_b = [bid for bid, bdata in server_bullets.items() if bdata[0] == p.id]
-                for bid in to_remove_b:
-                    del server_bullets[bid]
-                to_remove_s = [sid for sid, sdata in server_sword_swings.items() if sdata[0] == p.id]
-                for sid in to_remove_s:
-                    del server_sword_swings[sid]
-            connected_clients.discard(self)
-            players.remove(self)
-            print(f"Client disconnected. Total: {len(connected_clients)}")
-            return
-
-        if isinstance(event, StreamDataReceived):
-            data = event.data
-
-            # --- CHAT ---
-            if data.startswith(b"chat"):
-                header, length = struct.unpack("!4sH", data[:6])
-                message = data[6:6 + length].decode("utf-8")
+        try:
+            if isinstance(event, ConnectionTerminated):
                 p = players.get(self)
-                sender = (p.username if p and p.username else
-                          (f"Player{p.id}" if p and p.id is not None else "Unknown"))
-                full_msg = f"{sender}: {message}"
-                print(full_msg)
-                self.broadcast_chat(full_msg)
+                if p:
+                    to_remove_b = [bid for bid, bdata in server_bullets.items() if bdata[0] == p.id]
+                    for bid in to_remove_b:
+                        del server_bullets[bid]
+                    to_remove_s = [sid for sid, sdata in server_sword_swings.items() if sdata[0] == p.id]
+                    for sid in to_remove_s:
+                        del server_sword_swings[sid]
+                connected_clients.discard(self)
+                players.remove(self)
+                print(f"[DISCONNECT] Client disconnected. Total: {len(connected_clients)}")
                 return
 
-            # --- LOGIN ---
-            if data.startswith(b"login "):
-                payload = data[6:]
-                parts = payload.split(b" ", 1)
-                if len(parts) < 2:
-                    return
-                username = parts[0].decode()
-                password = parts[1].decode()
-                got_in = True
-                new_id = get_player_id(username, password)
-                if new_id is None:
-                    got_in = False
-                    new_id = 0
-                else:
-                    new_id = new_id[0]
-                if got_in and players.id_exists(new_id):
-                    got_in = False
-                if got_in:
+            if isinstance(event, StreamDataReceived):
+                data = event.data
+
+                if data.startswith(b"chat"):
+                    header, length = struct.unpack("!4sH", data[:6])
+                    message = data[6:6 + length].decode("utf-8")
                     p = players.get(self)
-                    p.id = new_id
-                    p.last_move_time = time.time()  # מאפסים את השעון ברגע הכניסה
-                    p.x, p.y = 1700, 2100
-                    p.username = username          # ← merged from UI branch
-                    p.inventory = load_inventory(new_id)
-                msg = f"login {got_in} {new_id}".encode()
-                self._quic.send_stream_data(event.stream_id, msg, end_stream=False)
-                self.transmit()
-
-            # --- SIGNUP ---
-            elif data.startswith(b"signup "):
-                payload = data[7:]
-                parts = payload.split(b" ", 2)
-                if len(parts) < 3:
+                    sender = (p.username if p and p.username else
+                              (f"Player{p.id}" if p and p.id is not None else "Unknown"))
+                    full_msg = f"{sender}: {message}"
+                    print(full_msg)
+                    self.broadcast_chat(full_msg)
                     return
-                username = parts[0].decode()
-                password = parts[1].decode()
-                confirm_password = parts[2].decode()
-                confirmed = True
-                if existing_user(username) or password != confirm_password or password == '' or username == '':
-                    confirmed = False
-                msg = f"signup {confirmed}".encode()
-                self._quic.send_stream_data(event.stream_id, msg, end_stream=False)
-                self.transmit()
-                if confirmed:
-                    player_new_id = add_player(username, password)
-                    print("New player:", player_new_id)
 
-            # --- SKILL ---
-            elif data.startswith(b"skill "):
-                skill_name = data[6:].decode()
-                p = players.get(self)
-                if not p:
-                    return
-                current_time = time.time()
-                last_use = p.skill_cooldowns.get(skill_name, 0)
-                cooldown_needed = COOLDOWN_TIMES.get(skill_name, 0)
-                if current_time - last_use < cooldown_needed:
-                    remaining = int(cooldown_needed - (current_time - last_use))
-                    print(f"Player {p.id}: Skill {skill_name} on cooldown ({remaining}s left)")
-                    return
-                p.skill_cooldowns[skill_name] = current_time
-                if skill_name == "speed_boost":
-                    p.speed_boost_end = current_time + 4.5
-                    print(f"Player {p.id} used Speed Boost")
-                elif skill_name == "life_boost":
-                    p.hp = min(100, p.hp + 20)
-                    print(f"Player {p.id} used Life Boost, HP: {p.hp}")
-                elif skill_name == "shield":
-                    print(f"Player {p.id} activated Shield")
+                if data.startswith(b"login "):
+                    payload = data[6:]
+                    parts = payload.split(b" ")
+                    if len(parts) < 2:
+                        return
+                    username = parts[0].decode()
+                    password = parts[1].decode()
+                    got_in = True
+                    new_id = get_player_id(username, password)
+                    if new_id is None:
+                        got_in = False
+                        new_id = 0
+                    else:
+                        new_id = new_id[0]
+                    if got_in and players.id_exists(new_id):
+                        got_in = False
+                    if got_in:
+                        p = players.get(self)
+                        p.id = new_id
+                        p.last_move_time = time.time()
+                        p.login_time = time.time()  # Set login time for anti-cheat grace period
+                        p.x, p.y = 1700, 2100
+                        p.username = username
+                        p.inventory = load_inventory(new_id)
+                        print(f"[LOGIN] Player {new_id} ({username}) logged in")
+                    msg = f"login {got_in} {new_id}".encode()
+                    self._quic.send_stream_data(event.stream_id, msg, end_stream=False)
+                    self.transmit()
 
-            # --- MOVE ---
-            # Packet: 6 bytes — x(h), y(h), direction(B), equipped(B)
-            elif data.startswith(b"move "):
-                payload = data[5:]
-                if len(payload) != 6:
-                    return
-                x, y, direction, equipped = struct.unpack("!hhBB", payload)
-                p = players.get(self)
-                current_time = time.time()
+                elif data.startswith(b"signup "):
+                    payload = data[7:]
+                    parts = payload.split(b" ", 2)
+                    if len(parts) < 3:
+                        return
+                    username = parts[0].decode()
+                    password = parts[1].decode()
+                    confirm_password = parts[2].decode()
+                    confirmed = True
+                    if existing_user(username) or password != confirm_password or password == '' or username == '':
+                        confirmed = False
+                    msg = f"signup {confirmed}".encode()
+                    self._quic.send_stream_data(event.stream_id, msg, end_stream=False)
+                    self.transmit()
+                    if confirmed:
+                        player_new_id = add_player(username, password)
+                        print(f"[SIGNUP] New player: {player_new_id}")
 
-                # 1. חישוב הזמן שעבר מאז הפקטה הקודמת
-                dt = current_time - p.last_move_time
-                p.last_move_time = current_time  # מעדכנים לפעם הבאה
+                elif data.startswith(b"skill "):
+                    skill_name = data[6:].decode()
+                    p = players.get(self)
+                    if not p:
+                        return
+                    current_time = time.time()
+                    last_use = p.skill_cooldowns.get(skill_name, 0)
+                    cooldown_needed = COOLDOWN_TIMES.get(skill_name, 0)
+                    if current_time - last_use < cooldown_needed:
+                        return
+                    p.skill_cooldowns[skill_name] = current_time
+                    if skill_name == "speed_boost":
+                        p.speed_boost_end = current_time + 4.5
+                    elif skill_name == "life_boost":
+                        p.hp = min(100, p.hp + 20)
+                    elif skill_name == "shield":
+                        pass  # Client handles visual
 
-                # 2. הגדרת המהירות המקסימלית המותרת (פיקסלים לשנייה)
-                max_pixels_per_second = 1300 if current_time < p.speed_boost_end else 850
+                elif data.startswith(b"move "):
+                    payload = data[5:]
+                    if len(payload) != 10:  # Changed from 6 to 10 bytes (IIBB)
+                        return
+                    x, y, direction, equipped = struct.unpack("!IIBB", payload)  # Changed from hhBB
+                    p = players.get(self)
+                    if not p or p.id is None:
+                        # Reject moves from players who haven't logged in yet
+                        return
 
-                # 3. ה-Limit הופך לדינמי!
-                # ככל ש-dt קטן (פקטות מהירות), ה-limit קטן בהתאם
-                dynamic_limit = (max_pixels_per_second * dt) + 20  # +20 למרווח ביטחון
-                old_x, old_y = p.x, p.y
-                deltax = x - old_x
-                deltay = y - old_y
-                print(f"delta x: {deltax}, y: {deltay}")
-                sqrdeltax = deltax ** 2
-                sqrdeltay = deltay ** 2
-                distance = math.sqrt(sqrdeltax + sqrdeltay)
-                if distance > dynamic_limit:
-                    # כאן אנחנו חוסמים את הניסיון לפרוץ
-                    print(f"!!! Anti-Cheat: Kicking Player {p.id} !!!")
-                    print(f"Details: {distance:.2f}px in {dt:.4f}s (Limit: {dynamic_limit:.2f})")
-                    # קריאה לפונקציית הגירוש
-                    self.kick_player(p.id)
-                    return
-                p.x, p.y, p.direction, p.equipped = x, y, direction, equipped
+                    current_time = time.time()
 
-            # --- BULLET FIRED ---
-            elif data.startswith(b"bullet "):
-                p = players.get(self)
-                if not p or p.id is None:
-                    return
-                payload = data[7:]
-                if len(payload) != 5:
-                    return
-                x, y, direction = struct.unpack("!HHB", payload)
-                global bullet_id_counter
-                bullet_id_counter += 1
-                server_bullets[bullet_id_counter] = (p.id, x, y, direction, 30)
+                    # Skip anti-cheat for 1 second after login (zone migration grace period)
+                    time_since_login = current_time - p.login_time
+                    if time_since_login < 1.0:
+                        p.x, p.y, p.direction, p.equipped = x, y, direction, equipped
+                        p.last_move_time = current_time
+                        return
 
-            # --- SWORD SWING ---
-            elif data.startswith(b"sword "):
-                p = players.get(self)
-                if not p or p.id is None:
-                    return
-                payload = data[6:]
-                if len(payload) != 1:
-                    return
-                direction = struct.unpack("!B", payload)[0]
-                global sword_id_counter
-                sword_id_counter += 1
-                server_sword_swings[sword_id_counter] = (p.id, direction, 3)
+                    dt = current_time - p.last_move_time
+                    p.last_move_time = current_time
 
-            # --- INVENTORY ---
-            elif data.startswith(b"inv "):
-                self.handle_inventory_message(data[4:])
+                    # Dynamic speed limit based on dt
+                    max_pixels_per_second = 1300 if current_time < p.speed_boost_end else 850
+                    dynamic_limit = (max_pixels_per_second * dt) + 20
+
+                    old_x, old_y = p.x, p.y
+                    deltax = x - old_x
+                    deltay = y - old_y
+                    distance = math.sqrt(deltax ** 2 + deltay ** 2)
+
+                    if distance > dynamic_limit:
+                        print(
+                            f"[ANTICHEAT] Kicking Player {p.id}: {distance:.2f}px in {dt:.4f}s (Limit: {dynamic_limit:.2f})")
+                        self.kick_player(p.id)
+                        return
+
+                    p.x, p.y, p.direction, p.equipped = x, y, direction, equipped
+
+                elif data.startswith(b"bullet "):
+                    p = players.get(self)
+                    if not p or p.id is None:
+                        return
+                    payload = data[7:]
+                    if len(payload) != 5:
+                        return
+                    x, y, direction = struct.unpack("!HHB", payload)
+                    global bullet_id_counter
+                    bullet_id_counter += 1
+                    server_bullets[bullet_id_counter] = (p.id, x, y, direction, 30)
+
+                elif data.startswith(b"sword "):
+                    p = players.get(self)
+                    if not p or p.id is None:
+                        return
+                    payload = data[6:]
+                    if len(payload) != 1:
+                        return
+                    direction = struct.unpack("!B", payload)[0]
+                    global sword_id_counter
+                    sword_id_counter += 1
+                    server_sword_swings[sword_id_counter] = (p.id, direction, 3)
+
+                elif data.startswith(b"inv "):
+                    self.handle_inventory_message(data[4:])
+        except Exception as e:
+            print(f"[ERROR] {e}")
+            traceback.print_exc()
 
     def handle_inventory_message(self, data) -> None:
         if len(data) != 4:
@@ -311,20 +301,19 @@ class GameServer(QuicConnectionProtocol):
 
     @staticmethod
     def tick_bullets():
-        """Move bullets forward one tick and remove expired ones."""
         to_remove = []
         for bid, (id, x, y, direction, ticks) in server_bullets.items():
             speed = 25
             if id >= 0:
-                if direction == 1:    # up
+                if direction == 1:
                     y += speed
-                elif direction == 2:  # left
+                elif direction == 2:
                     x -= speed
-                elif direction == 3:  # down
+                elif direction == 3:
                     y -= speed
-                elif direction == 4:  # right
+                elif direction == 4:
                     x += speed
-            else:
+            else:  # Monster bullet
                 angle = math.radians(direction)
                 x += speed * math.cos(angle)
                 y += speed * math.sin(angle)
@@ -338,7 +327,6 @@ class GameServer(QuicConnectionProtocol):
 
     @staticmethod
     def tick_sword_swings():
-        """Decrement sword swing lifespans and remove expired ones."""
         to_remove = []
         for sid, (id, direction, ticks) in server_sword_swings.items():
             new_ticks = ticks - 1
@@ -354,13 +342,13 @@ class GameServer(QuicConnectionProtocol):
         angle = math.atan2(dy, dx)
         angle_deg = math.degrees(angle)
         if -45 <= angle_deg <= 45:
-            mondir = 4   # right
+            mondir = 4
         elif 45 < angle_deg <= 135:
-            mondir = 1   # up
+            mondir = 1
         elif -135 <= angle_deg < -45:
-            mondir = 3   # down
+            mondir = 3
         else:
-            mondir = 2   # left
+            mondir = 2
         if mtype == "far":
             global bullet_id_counter
             bullet_id_counter += 1
@@ -415,52 +403,25 @@ class GameServer(QuicConnectionProtocol):
 
     @staticmethod
     def build_state_packet() -> bytes:
-        """
-        Builds a single binary packet containing all game state.
-
-        Layout:
-          [0x01]                      1B  — packet type marker
-          [player_count]              2B  — number of players (H)
-          per player:
-            [pid]                     4B  (I)
-            [x, y]                    4B  (hh)
-            [direction, equipped]     2B  (BB)
-            [hp]                      2B  (h)   ← added in merge
-          [bullet_count]              2B  (H)
-          per bullet:
-            [bid, pid]                8B  (Ii)
-            [x, y]                    4B  (hh)
-            [direction]               4B  (f)
-          [sword_count]               2B  (H)
-          per sword:
-            [sid, pid]                8B  (Ii)
-            [direction]               1B  (B)
-          [monster_count]             2B  (H)
-          per monster:
-            [mid]                     4B  (i)
-            [x, y]                    8B  (ff)
-            [direction]               1B  (B)
-            [type]                    1B  (B)
-        """
-        # --- Players ---
+        # Players with HP - using unsigned ints for coordinates
         player_list = [p for p in players.all() if p.id is not None]
         player_data = struct.pack("!H", len(player_list))
         for p in player_list:
-            player_data += struct.pack("!IhhBBh", p.id, p.x, p.y, p.direction, p.equipped, p.hp)
+            player_data += struct.pack("!IIIBBh", p.id, p.x, p.y, p.direction, p.equipped, p.hp)  # Changed hhBB to IIBB
 
-        # --- Bullets ---
+        # Bullets - using unsigned ints for coordinates
         bullet_list = list(server_bullets.items())
         bullet_data = struct.pack("!H", len(bullet_list))
         for bid, (id, x, y, direction, _) in bullet_list:
-            bullet_data += struct.pack("!Iihhf", bid, id, round(x), round(y), direction)
+            bullet_data += struct.pack("!IiIIf", bid, id, round(x), round(y), direction)  # Changed from Iihhf
 
-        # --- Sword swings ---
+        # Sword swings
         sword_list = list(server_sword_swings.items())
         sword_data = struct.pack("!H", len(sword_list))
         for sid, (id, direction, _) in sword_list:
             sword_data += struct.pack("!IiB", sid, id, direction)
 
-        # --- Monsters ---
+        # Monsters with type
         monster_list = list(monsters.items())
         monster_data = struct.pack("!H", len(monster_list))
         for mid, (x, y, direction, _, mtype, _) in monster_list:
@@ -476,6 +437,7 @@ async def main():
             try:
                 dt = 0.05
                 await asyncio.sleep(dt)
+
                 if connected_clients:
                     GameServer.tick_bullets()
                     GameServer.tick_sword_swings()
@@ -485,27 +447,91 @@ async def main():
                         client._quic.send_stream_data(client._broadcast_stream_id, packet, end_stream=False)
                     for client in connected_clients:
                         client.transmit()
+
+                if lb_socket:
+                    try:
+                        lb_socket.send((f"TICK:{SERVER_PORT}:{int(dt * 1000)}\n").encode())
+                        for p in players.all():
+                            if p.id is not None:
+                                lb_socket.send((f"POS:{SERVER_PORT}:{p.id}:{int(p.x)}:{int(p.y)}\n").encode())
+                    except Exception:
+                        pass
+
             except Exception:
                 traceback.print_exc()
 
-    print("Starting server")
+    print(f"[SERVER] Started on port {SERVER_PORT}")
 
     config = QuicConfiguration(is_client=False)
     config.load_cert_chain(certfile="cert.pem", keyfile="key.pem")
+    config.idle_timeout = 3600.0
 
-    await serve(
-        "0.0.0.0",
-        9999,
-        configuration=config,
-        create_protocol=GameServer
-    )
-
+    await serve("0.0.0.0", 9999, configuration=config, create_protocol=GameServer)
     asyncio.create_task(tick_loop())
-
     await asyncio.get_event_loop().create_future()
 
 
+def connect_to_load_balancer(my_port):
+    global lb_socket
+    while True:
+        try:
+            lb_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            lb_socket.connect(("127.0.0.1", 9001))
+            print("[LB] Connected to Load Balancer")
+            lb_socket.send((f"REGISTER:{my_port}\n").encode())
+
+            buffer = ""
+            while True:
+                data = lb_socket.recv(1024)
+                if not data:
+                    break
+                buffer += data.decode()
+                while "\n" in buffer:
+                    msg, buffer = buffer.split("\n", 1)
+                    msg = msg.strip()
+
+                    if msg.startswith("AUTHORITY"):
+                        parts = msg.split(":")
+                        pid, new_port = int(parts[1]), int(parts[2])
+                        print(f"[LB] Received AUTHORITY: redirect player {pid} to port {new_port}")
+                        for proto in list(connected_clients):
+                            p = players.get(proto)
+                            if p and p.id == pid:
+                                stream_id = proto._quic.get_next_available_stream_id()
+                                proto._quic.send_stream_data(stream_id, f"connect_to {new_port}".encode(),
+                                                             end_stream=True)
+                                proto.transmit()
+                                print(f"[LB] Sent connect_to {new_port} to player {pid}")
+
+                    elif msg.startswith("MIRROR"):
+                        parts = msg.split(":")
+                        pid, mirror_port = int(parts[1]), int(parts[2])
+                        for proto in list(connected_clients):
+                            p = players.get(proto)
+                            if p and p.id == pid:
+                                stream_id = proto._quic.get_next_available_stream_id()
+                                proto._quic.send_stream_data(stream_id, f"mirror_to {mirror_port}".encode(),
+                                                             end_stream=True)
+                                proto.transmit()
+
+                    elif msg.startswith("DROP"):
+                        parts = msg.split(":")
+                        pid = int(parts[1])
+                        print(f"[LB] Received DROP for player {pid}")
+                        for proto in list(connected_clients):
+                            p = players.get(proto)
+                            if p and p.id == pid:
+                                print(f"[DROP] Closing connection for player {pid}")
+                                proto._quic.close()
+                                break
+
+        except Exception as e:
+            print("[LB] Lost connection, retrying...", e)
+            time.sleep(3)
+
+
 if __name__ == "__main__":
+    threading.Thread(target=connect_to_load_balancer, args=(SERVER_PORT,), daemon=True).start()
     create_db()
     try:
         asyncio.run(main())
