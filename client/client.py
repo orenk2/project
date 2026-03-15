@@ -34,7 +34,6 @@ import tkinter as tk
 import struct
 import math
 
-# Import client-side TMX parser
 from tmx_parser import ClientTMXParser
 
 TITLE_FONT = ("Arial", 24, "bold")
@@ -133,18 +132,16 @@ class GameClient(QuicConnectionProtocol):
         self.kicked = False
         self.player_id = None
         self.inbox_chat = []
-        self.connection_manager = None  # Keep connection alive
+        self.connection_manager = None
 
     def quic_event_received(self, event):
         if isinstance(event, StreamDataReceived):
             data = event.data
 
-            # Kick message
             if data == b"kicked_for_cheating":
                 self.kicked = True
                 return
 
-            # --- BINARY STATE PACKET (0x01) ---
             if data[0:1] == b"\x01":
                 try:
                     self._parse_state_packet(data)
@@ -152,7 +149,6 @@ class GameClient(QuicConnectionProtocol):
                     pass
                 return
 
-            # Text-based messages
             try:
                 raw = data.decode()
             except UnicodeDecodeError:
@@ -160,7 +156,6 @@ class GameClient(QuicConnectionProtocol):
 
             msg = raw.split(" ")
 
-            # --- LB commands ---
             if msg[0] == "mirror_to":
                 new_port = int(msg[1])
                 asyncio.create_task(self.add_mirror(new_port))
@@ -175,7 +170,6 @@ class GameClient(QuicConnectionProtocol):
                     self.mirror_protocol = None
                 return
 
-            # --- LOGIN/SIGNUP ---
             if msg[0] == "login":
                 try:
                     root.winfo_exists()
@@ -188,8 +182,7 @@ class GameClient(QuicConnectionProtocol):
                     root.grid_columnconfigure(1, weight=1)
                     root.grid_columnconfigure(2, weight=1)
                     tk.Label(root).grid(row=1, column=1, pady=15)
-                    tk.Label(root, text="LOGGED IN SUCCESSFULLY", font=TITLE_FONT, fg="green").grid(row=0, column=1,
-                                                                                                    pady=10)
+                    tk.Label(root, text="LOGGED IN SUCCESSFULLY", font=TITLE_FONT, fg="green").grid(row=0, column=1, pady=10)
                     to_game = tk.Button(root, text="to game", command=to_game_pressed, padx=20, pady=20)
                     to_game.grid(row=2, column=1)
                     global player_id
@@ -207,8 +200,7 @@ class GameClient(QuicConnectionProtocol):
                     root.grid_columnconfigure(1, weight=1)
                     root.grid_columnconfigure(2, weight=1)
                     tk.Label(root).grid(row=1, column=1, pady=15)
-                    tk.Label(root, text="SIGNED UP SUCCESSFULLY", font=TITLE_FONT, fg="green").grid(row=0, column=1,
-                                                                                                    pady=10)
+                    tk.Label(root, text="SIGNED UP SUCCESSFULLY", font=TITLE_FONT, fg="green").grid(row=0, column=1, pady=10)
                     to_login = tk.Button(root, text="to log in", command=lambda: log_in_screen(self), padx=20, pady=20)
                     to_login.grid(row=2, column=1)
                 return
@@ -216,7 +208,6 @@ class GameClient(QuicConnectionProtocol):
             elif msg[0] == "chat":
                 line = "".join(msg[1:])
                 self.inbox_chat.append(line)
-                print(line)
                 return
 
     def _parse_state_packet(self, data: bytes):
@@ -224,28 +215,25 @@ class GameClient(QuicConnectionProtocol):
         EQUIP = {0: None, 1: "gun", 2: "sword"}
         offset = 1
 
-        # Players (merged format with HP) - unsigned int coordinates
         player_count = struct.unpack_from("!H", data, offset)[0]
         offset += 2
         new_positions = {}
         for _ in range(player_count):
-            pid, x, y, direction, equipped, hp = struct.unpack_from("!IIIBBh", data, offset)  # Changed from IhhBBh
-            offset += 16  # Changed from 12 to 16 bytes (4+4+4+1+1+2)
+            pid, x, y, direction, equipped, hp = struct.unpack_from("!IIIBBh", data, offset)
+            offset += 16
             new_positions[pid] = (pid, x, y, DIR.get(direction, "down"), EQUIP.get(equipped), hp)
         self.players_positions = new_positions
         self.players = list(new_positions.keys())
 
-        # Bullets - unsigned int coordinates
         bullet_count = struct.unpack_from("!H", data, offset)[0]
         offset += 2
         new_bullets = {}
         for _ in range(bullet_count):
-            bid, pid, x, y, direction = struct.unpack_from("!IiIIf", data, offset)  # Changed from Iihhf
-            offset += 20  # Changed from 16 to 20 bytes
+            bid, pid, x, y, direction = struct.unpack_from("!IiIIf", data, offset)
+            offset += 20
             new_bullets[bid] = (pid, x, y, direction)
         self.server_bullets = new_bullets
 
-        # Sword swings
         sword_count = struct.unpack_from("!H", data, offset)[0]
         offset += 2
         new_swords = {}
@@ -255,7 +243,6 @@ class GameClient(QuicConnectionProtocol):
             new_swords[pid] = DIR.get(direction, "down")
         self.server_sword_swings = new_swords
 
-        # Monsters (with type)
         monster_count = struct.unpack_from("!H", data, offset)[0]
         offset += 2
         new_monsters = {}
@@ -271,40 +258,30 @@ class GameClient(QuicConnectionProtocol):
         config.idle_timeout = 3600.0
         connection_manager = connect("127.0.0.1", port, configuration=config, create_protocol=GameClient)
         protocol = await connection_manager.__aenter__()
-        protocol.connection_manager = connection_manager  # Keep alive!
+        protocol.connection_manager = connection_manager
         self.mirror_protocol = protocol
         protocol.game_view = self.game_view
         protocol.send_login(self.username, self.password)
 
     async def reconnect(self, new_port):
-        # Close old connection FIRST (before creating new connection)
         if self.game_view:
             old_protocol = self.game_view.protocol
-
-            # Close mirror if it exists
             if old_protocol.mirror_protocol:
                 old_protocol.mirror_protocol._quic.close()
                 old_protocol.mirror_protocol = None
-
-            # Close old primary connection immediately
             old_protocol._quic.close()
-
-            # Wait a moment for close to process
             await asyncio.sleep(0.05)
 
-        # NOW create new connection
         config = QuicConfiguration(is_client=True)
         config.verify_mode = False
         config.idle_timeout = 3600.0
 
-        # Create connection and keep connection_manager alive
         connection_manager = connect("127.0.0.1", new_port, configuration=config, create_protocol=GameClient)
         protocol = await connection_manager.__aenter__()
-        protocol.connection_manager = connection_manager  # Keep alive!
-        protocol.mirror_protocol = None  # Initialize - no mirror yet
+        protocol.connection_manager = connection_manager
+        protocol.mirror_protocol = None
 
         if self.game_view:
-            # IMPORTANT: Save current position BEFORE switching protocols
             current_x = self.game_view.guy_x
             current_y = self.game_view.guy_y
             current_direction = self.game_view.last_direction
@@ -316,46 +293,35 @@ class GameClient(QuicConnectionProtocol):
             protocol.username = self.username
             protocol.password = self.password
 
-            # Login first
             stream_id = protocol._quic.get_next_available_stream_id()
             msg = f"login {self.username} {self.password}".encode()
             protocol._quic.send_stream_data(stream_id, msg, end_stream=False)
             protocol.transmit()
 
-            # Wait for login to complete (server sets login_time for grace period)
             await asyncio.sleep(0.1)
 
-            # Send position multiple times to establish location on new server
             for i in range(5):
                 protocol.send_coordinates(current_x, current_y, current_direction, current_equipped)
-                await asyncio.sleep(0.02)  # Small delay between updates
+                await asyncio.sleep(0.02)
 
-            # Keep current position
             self.game_view.guy_x = current_x
             self.game_view.guy_y = current_y
             self.game_view.guy_sprite.position = (current_x, current_y)
 
-            # Clear map and reload chunks at current position
             self.game_view.loaded_chunks.clear()
             self.game_view.chunk_sprites.clear()
             self.game_view.sprite_list_ground.clear()
             self.game_view.sprite_list_obstacles.clear()
             self.game_view._load_visible_chunks()
 
-        print(f"[RECONNECT] Migrated to server {new_port}")
-
     def send_coordinates(self, x, y, direction, equipped):
         stream_id = self._quic.get_next_available_stream_id()
         dir_int = {"up": 1, "left": 2, "down": 3, "right": 4}.get(direction, 4)
         equipped_int = 2 if equipped == "sword" else (1 if equipped else 0)
-
-        # Clamp to world bounds and convert to unsigned int
         WORLD_WIDTH = 4800 * 16 * 4
         WORLD_HEIGHT = 2700 * 16 * 4
         x = max(0, min(int(x), WORLD_WIDTH))
         y = max(0, min(int(y), WORLD_HEIGHT))
-
-        # Use unsigned ints (!IIBB) to support large coordinates (10 bytes)
         packed_data = struct.pack("!IIBB", x, y, dir_int, equipped_int)
         self._quic.send_stream_data(stream_id, b"move " + packed_data, end_stream=True)
         self.transmit()
@@ -364,8 +330,7 @@ class GameClient(QuicConnectionProtocol):
         self.username = username
         self.password = password
         stream_id = self._quic.get_next_available_stream_id()
-        self._quic.send_stream_data(stream_id, b"login " + username.encode() + b" " + password.encode(),
-                                    end_stream=True)
+        self._quic.send_stream_data(stream_id, b"login " + username.encode() + b" " + password.encode(), end_stream=True)
         self.transmit()
 
     def send_signup(self, username, password, confirm_password):
@@ -428,29 +393,19 @@ class GameView(arcade.View):
         self.protocol = protocol
 
         # ── CLIENT-SIDE MAP LOADING ──────────────────────────────────────
-        print("[MAP] Loading TMX file locally...")
         client_dir = os.path.dirname(os.path.abspath(__file__))
-
         possible_paths = [
             os.path.join(client_dir, "graphics", "map2", "zone_topleft.tmx"),
             os.path.join(client_dir, "graphics", "zone_topleft.tmx"),
             os.path.join(os.path.dirname(client_dir), "graphics", "map2", "zone_topleft.tmx"),
+            os.path.join(os.getcwd(), "graphics", "map2", "zone_topleft.tmx"),
+            os.path.join(os.getcwd(), "client", "graphics", "map2", "zone_topleft.tmx"),
         ]
-
-        tmx_path = None
-        for path in possible_paths:
-            if os.path.exists(path):
-                tmx_path = path
-                break
-
+        tmx_path = next((p for p in possible_paths if os.path.exists(p)), None)
         if not tmx_path:
             raise FileNotFoundError(f"Could not find zone_topleft.tmx in: {possible_paths}")
 
         self.tmx_parser = ClientTMXParser(tmx_path)
-        print(f"[MAP] ✓ Loaded TMX locally from {tmx_path}")
-        print(f"[MAP] Available layers: {list(self.tmx_parser.layers.keys())}")  # DEBUG
-
-        # Chunk management
         self.CHUNK_SIZE = 16
         self.loaded_chunks = set()
         self.chunk_sprites = {}
@@ -470,7 +425,6 @@ class GameView(arcade.View):
         self.other_bullet_sprites = {}
         self.other_bullet_list = arcade.SpriteList()
 
-        # Gun textures
         self.gun_textures = {
             "up": arcade.load_texture("graphics/gun/gunUP.png"),
             "down": arcade.load_texture("graphics/gun/gunDOWN.png"),
@@ -484,7 +438,6 @@ class GameView(arcade.View):
         self.other_gun_sprites = {}
         self.other_gun_list = arcade.SpriteList()
 
-        # Sword textures
         self.sword_equipped = False
         self.sword_textures = {
             "up": arcade.load_texture("graphics/sword/swordUP.png"),
@@ -504,7 +457,6 @@ class GameView(arcade.View):
         self.other_sword_list = arcade.SpriteList()
         self.other_sword_swings = {}
 
-        # Player stats
         self.guy_hp = 100
         self.max_hp = 100
         self.speed_boost_timer = 0
@@ -514,7 +466,6 @@ class GameView(arcade.View):
         self.cooldowns = {"speed_boost": 0.0, "life_boost": 0.0, "shield": 0.0}
         self.COOLDOWN_MAX = {"speed_boost": 10.0, "life_boost": 15.0, "shield": 12.0}
 
-        # Monsters
         self.monster_gun_sprites = {}
         self.monster_gun_list = arcade.SpriteList()
         self.monster_sword_sprites = {}
@@ -531,16 +482,13 @@ class GameView(arcade.View):
         self.guy_speed = 5
         self.directions = {"left": False, "right": False, "up": False, "down": False}
 
-        # Animations
         sheet1 = arcade.load_spritesheet("graphics/guysheet1.png")
         texture_list = sheet1.get_texture_grid(size=(128, 128), columns=4, count=16)
-
         fd = 0.1
         d_frames = [arcade.TextureKeyframe(texture_list[i], duration=int(fd * 1000)) for i in range(0, 4)]
         l_frames = [arcade.TextureKeyframe(texture_list[i], duration=int(fd * 1000)) for i in range(4, 8)]
         r_frames = [arcade.TextureKeyframe(texture_list[i], duration=int(fd * 1000)) for i in range(8, 12)]
         u_frames = [arcade.TextureKeyframe(texture_list[i], duration=int(fd * 1000)) for i in range(12, 16)]
-
         self.dAnimation = arcade.TextureAnimation(d_frames)
         self.lAnimation = arcade.TextureAnimation(l_frames)
         self.rAnimation = arcade.TextureAnimation(r_frames)
@@ -550,14 +498,11 @@ class GameView(arcade.View):
         self.guy_sprite.position = self.guy_x, self.guy_y
         self.player_list.append(self.guy_sprite)
 
-        # Collision (will be rebuilt as chunks load)
         self.collision_ig = arcade.PhysicsEngineSimple(self.guy_sprite, walls=self.sprite_list_obstacles)
-
         self.camera = arcade.camera.Camera2D()
         self.ui_camera = arcade.camera.Camera2D()
         self.last_direction = "down"
 
-        # UI panels
         self.active_panel = None
         self.chat_panel_rect = {"left": 20, "bottom": 90, "width": 420, "height": 260}
         self.inventory_panel_rect = {"left": 470, "bottom": 90, "width": 360, "height": 260}
@@ -580,12 +525,10 @@ class GameView(arcade.View):
         self.my_pid = getattr(self.protocol, "player_id", None)
         self.my_username = getattr(self.protocol, "username", None)
 
-        # UI colours
         self.DARK_PINK = (180, 20, 100)
         self.PANEL_PINK = (255, 105, 180, 180)
         self.PINK_BG = (255, 160, 200, 180)
 
-        # Text cache
         self._text_cache = {
             "hp": arcade.Text("", 0, 0, self.DARK_PINK, 18),
             "chat_lines": [arcade.Text("", 0, 0, self.DARK_PINK, 12) for _ in range(8)],
@@ -603,14 +546,12 @@ class GameView(arcade.View):
             "inspect_hp": arcade.Text("", 0, 0, self.DARK_PINK, 12),
         }
 
-        # Load initial chunks
         self._load_visible_chunks()
 
     # ──────────────────────────────────────────────────────────────────────
     # CLIENT-SIDE CHUNK LOADING
     # ──────────────────────────────────────────────────────────────────────
     def _get_chunk_key(self, world_x, world_y):
-        """Convert world position to chunk coordinates"""
         TILE_SIZE = 16
         TILE_SCALE = 4
         tile_x = int(world_x // (TILE_SIZE * TILE_SCALE))
@@ -620,20 +561,16 @@ class GameView(arcade.View):
         return (chunk_x, chunk_y)
 
     def _load_visible_chunks(self):
-        """Load all chunks visible around player and unload distant ones"""
         cx, cy = self._get_chunk_key(self.guy_x, self.guy_y)
-
         should_be_loaded = set()
 
         for dx in range(-2, 3):
             for dy in range(-2, 3):
                 chunk_x = cx + dx
                 chunk_y = cy + dy
-
                 for layer_name in self.tmx_parser.layers.keys():
                     chunk_key = (chunk_x, chunk_y, layer_name)
                     should_be_loaded.add(chunk_key)
-
                     if chunk_key not in self.loaded_chunks:
                         self._load_chunk(chunk_x, chunk_y, layer_name)
                         self.loaded_chunks.add(chunk_key)
@@ -643,34 +580,22 @@ class GameView(arcade.View):
             for chunk_key in chunks_to_unload:
                 self._unload_chunk(chunk_key)
                 self.loaded_chunks.discard(chunk_key)
-
             self.collision_ig = arcade.PhysicsEngineSimple(self.guy_sprite, walls=self.sprite_list_obstacles)
 
     def _unload_chunk(self, chunk_key):
-        """Remove sprites from a chunk to free memory"""
         if chunk_key not in self.chunk_sprites:
             return
-
-        sprites_to_remove = self.chunk_sprites[chunk_key]
-
-        for sprite in sprites_to_remove:
+        for sprite in self.chunk_sprites[chunk_key]:
             if sprite in self.sprite_list_ground:
                 self.sprite_list_ground.remove(sprite)
             elif sprite in self.sprite_list_obstacles:
                 self.sprite_list_obstacles.remove(sprite)
-
         del self.chunk_sprites[chunk_key]
 
     def _load_chunk(self, chunk_x, chunk_y, layer_name):
-        """Load a specific chunk from TMX"""
         chunk_key = (chunk_x, chunk_y, layer_name)
         sprites = self.tmx_parser.get_chunk(chunk_x, chunk_y, layer_name, self.CHUNK_SIZE)
-
         TILE_PIXEL_SIZE = 64
-
-        collision_count = 0
-        visual_count = 0
-
         self.chunk_sprites[chunk_key] = []
 
         for sprite_data in sprites:
@@ -678,44 +603,30 @@ class GameView(arcade.View):
             y = sprite_data['y'] + TILE_PIXEL_SIZE // 2
             texture_path = sprite_data['texture']
 
-            # Create colored rectangles for collision layers (purple and black)
-            if layer_name in ('obstacles', 'collisions'):
+            if layer_name in ('obstacles', 'collitions'):
                 sprite = arcade.SpriteSolidColor(TILE_PIXEL_SIZE, TILE_PIXEL_SIZE,
-                                                 (75, 0, 130) if (
-                                                                             x // TILE_PIXEL_SIZE + y // TILE_PIXEL_SIZE) % 2 == 0 else (
-                                                     0, 0, 0))
+                                                 (75, 0, 130) if (x // TILE_PIXEL_SIZE + y // TILE_PIXEL_SIZE) % 2 == 0 else (0, 0, 0))
                 sprite.center_x = x
                 sprite.center_y = y
                 self.sprite_list_obstacles.append(sprite)
                 self.chunk_sprites[chunk_key].append(sprite)
-                collision_count += 1
                 continue
 
             if texture_path not in self.texture_cache:
                 try:
                     self.texture_cache[texture_path] = arcade.load_texture(texture_path)
-                except Exception as e:
-                    print(f"[TEXTURE] Failed to load {texture_path}: {e}")
+                except Exception:
                     continue
 
-            texture = self.texture_cache[texture_path]
-
             sprite = arcade.Sprite(scale=4)
-            sprite.texture = texture
+            sprite.texture = self.texture_cache[texture_path]
             sprite.center_x = x
             sprite.center_y = y
-
             self.sprite_list_ground.append(sprite)
             self.chunk_sprites[chunk_key].append(sprite)
-            visual_count += 1
 
-        if layer_name in ('obstacles', 'collisions'):
+        if layer_name in ('obstacles', 'collitions'):
             self.collision_ig = arcade.PhysicsEngineSimple(self.guy_sprite, walls=self.sprite_list_obstacles)
-            if collision_count > 0:
-                print(
-                    f"[CHUNK] Loaded ({chunk_x}, {chunk_y}, {layer_name}): {collision_count} collision tiles (VISIBLE), total: {len(self.sprite_list_obstacles)}")
-        elif visual_count > 0:
-            print(f"[CHUNK] Loaded ({chunk_x}, {chunk_y}, {layer_name}): {visual_count} visual tiles")
 
     # ──────────────────────────────────────────────────────────────────────
     # DRAWING
@@ -724,9 +635,8 @@ class GameView(arcade.View):
         self.camera.use()
         self.clear((255, 255, 255))
 
-        # Kicked screen
         if getattr(self.protocol, 'kicked', False):
-            arcade.set_background_color((75, 0, 130))  # Purple background
+            arcade.set_background_color((75, 0, 130))
             self.clear()
             arcade.draw_text("GAME OVER", self.guy_x, self.guy_y + 50,
                              arcade.color.RED, font_size=50, anchor_x="center", bold=True)
@@ -734,37 +644,29 @@ class GameView(arcade.View):
                              arcade.color.WHITE, font_size=20, anchor_x="center")
             return
 
-        # Draw map
         self.sprite_list_ground.draw()
-        self.sprite_list_obstacles.draw()  # Draw collision blocks (visible)
+        self.sprite_list_obstacles.draw()
 
         self._world_player_hitboxes = []
-
-        # Draw other players
         for key, (pid, x, y, direction, equipped, hp) in self.other_players_positions.items():
             if pid == player_id:
                 continue
-
             anim = self.anim_from_dir(direction)
             if pid not in self.other_sprites:
                 sprite = arcade.TextureAnimationSprite(animation=anim, scale=1)
                 self.other_sprites[pid] = {"sprite": sprite, "animation": anim}
                 self.player_list.append(sprite)
-
             sprite_info = self.other_sprites[pid]
             if anim and sprite_info["sprite"].animation != anim:
                 sprite_info["sprite"].animation = anim
             if sprite_info["sprite"].position != (x, y):
                 sprite_info["sprite"].position = x, y
-
             screen_x = x - self.camera.position[0] + self.window.width / 2
             screen_y = y - self.camera.position[1] + self.window.height / 2
             self._world_player_hitboxes.append({
                 "pid": pid,
-                "left": screen_x - 64,
-                "right": screen_x + 64,
-                "bottom": screen_y - 64,
-                "top": screen_y + 64,
+                "left": screen_x - 64, "right": screen_x + 64,
+                "bottom": screen_y - 64, "top": screen_y + 64,
             })
 
         self.monsters_list.draw()
@@ -784,27 +686,22 @@ class GameView(arcade.View):
             arcade.draw_circle_outline(self.guy_x, self.guy_y, 75, arcade.color.CYAN, 3)
             arcade.draw_circle_filled(self.guy_x, self.guy_y, 75, (0, 255, 255, 60))
 
-        # UI camera
         self.ui_camera.use()
         self.draw_ui()
 
     def draw_ui(self):
-        # HP
         hp_t = self._text_cache["hp"]
         hp_t.text = f"HP: {self.guy_hp}"
         hp_t.x = 20
         hp_t.y = self.window.height - 40
         hp_t.draw()
-
         self.draw_bottom_buttons()
-
         if self.active_panel == "chat":
             self._draw_chat_panel()
         elif self.active_panel == "inventory":
             self._draw_inventory_panel()
         elif self.active_panel == "players":
             self._draw_players_panel()
-
         self._draw_inspect_card()
         self._draw_skill_cooldowns_ui()
 
@@ -841,16 +738,14 @@ class GameView(arcade.View):
             x1 = start_x
             y1 = 20 + i * (h + gap)
             x2 = x1 + w
-            y2 = y1 + h
             cd_left = float(self.cooldowns.get(skill, 0.0))
             ready = cd_left <= 0.0
             alpha = 220 if ready else 120
-            arcade.draw_lrbt_rectangle_filled(x1, x2, y1, y2, (*color, alpha))
-            arcade.draw_lrbt_rectangle_outline(x1, x2, y1, y2, arcade.color.WHITE, 2)
+            arcade.draw_lrbt_rectangle_filled(x1, x2, y1, y1 + h, (*color, alpha))
+            arcade.draw_lrbt_rectangle_outline(x1, x2, y1, y1 + h, arcade.color.WHITE, 2)
             arcade.draw_text(label, x1 + 10, y1 + 12, arcade.color.WHITE, 14)
             if not ready:
-                arcade.draw_text(f"{cd_left:.1f}s", x2 - 10, y1 + 12,
-                                 self._darker(color, 0.7), 14, anchor_x="right")
+                arcade.draw_text(f"{cd_left:.1f}s", x2 - 10, y1 + 12, self._darker(color, 0.7), 14, anchor_x="right")
 
     def _draw_panel_box(self, rect: dict, title: str):
         left = rect["left"]
@@ -867,7 +762,6 @@ class GameView(arcade.View):
         lines = self.chat_lines[-8:]
         base_x = rect["left"] + 12
         y0 = rect["bottom"] + rect["height"] - 55
-
         for i in range(8):
             name_t = self._text_cache["chat_name"][i]
             msg_t = self._text_cache["chat_msg"][i]
@@ -897,7 +791,6 @@ class GameView(arcade.View):
             else:
                 name_t.text = ""
                 msg_t.text = ""
-
         inp = self._text_cache["chat_input"]
         inp.text = f"> {self.chat_input}" + ("|" if self.typing_chat else "")
         inp.x = rect["left"] + 12
@@ -923,9 +816,7 @@ class GameView(arcade.View):
             item = inventory.get(i)
             if item:
                 arcade.draw_text(str(item), sl + 6, sb + 22, self.DARK_PINK, 10)
-            self._inventory_slot_rects.append(
-                {"idx": i, "left": sl, "right": sr, "bottom": sb, "top": st}
-            )
+            self._inventory_slot_rects.append({"idx": i, "left": sl, "right": sr, "bottom": sb, "top": st})
         arcade.draw_text("Click a slot to select", rect["left"] + 12, rect["bottom"] + 12, self.DARK_PINK, 12)
 
     def _draw_players_panel(self):
@@ -944,10 +835,7 @@ class GameView(arcade.View):
         t.draw()
 
         you_t = self._text_cache["players_you"]
-        if self.my_username and self.my_pid is not None:
-            you_t.text = f"You: {self.my_username} (id {self.my_pid})"
-        else:
-            you_t.text = ""
+        you_t.text = f"You: {self.my_username} (id {self.my_pid})" if self.my_username and self.my_pid is not None else ""
         you_t.x = left + 12
         you_t.y = top - 80
         you_t.color = self.DARK_PINK
@@ -980,10 +868,7 @@ class GameView(arcade.View):
                 row_bottom = row_top - row_h
                 if self.selected_player_id == pid:
                     arcade.draw_lrbt_rectangle_filled(
-                        left + 10, left + rect["width"] - 10,
-                        row_bottom, row_top,
-                        (*self.DARK_PINK, 180)
-                    )
+                        left + 10, left + rect["width"] - 10, row_bottom, row_top, (*self.DARK_PINK, 180))
                 row_t.text = f"{username} (id {pid})"
                 row_t.x = left + 14
                 row_t.y = row_bottom + 4
@@ -1016,22 +901,14 @@ class GameView(arcade.View):
         arcade.draw_lrbt_rectangle_outline(left, right, bottom, top, arcade.color.WHITE, 2)
         arcade.draw_text("Selected Player", left + 12, top - 28, arcade.color.WHITE, 14)
         arcade.draw_text(f"ID: {self.selected_player_id}", left + 12, top - 52, self.DARK_PINK, 12)
-
-        username = hp = None
+        hp = None
         pid = self.selected_player_id
         if pid in self.other_players_positions:
             data = self.other_players_positions[pid]
             if len(data) >= 6:
                 hp = data[5]
-
-        arcade.draw_text(
-            f"Name: {username}" if username else "Name: (unknown)",
-            left + 12, top - 72, self.DARK_PINK, 12,
-        )
-        arcade.draw_text(
-            f"HP: {hp}" if hp is not None else "HP: (unknown)",
-            left + 12, top - 92, self.DARK_PINK, 12,
-        )
+        arcade.draw_text("Name: (unknown)", left + 12, top - 72, self.DARK_PINK, 12)
+        arcade.draw_text(f"HP: {hp}" if hp is not None else "HP: (unknown)", left + 12, top - 92, self.DARK_PINK, 12)
 
     # ──────────────────────────────────────────────────────────────────────
     # INPUT
@@ -1052,20 +929,17 @@ class GameView(arcade.View):
                     if key != "players":
                         self.selected_player_id = None
                 return
-
         if self.active_panel == "inventory":
             for s in self._inventory_slot_rects:
                 if s["left"] <= x <= s["right"] and s["bottom"] <= y <= s["top"]:
                     self.selected_inventory_index = s["idx"]
                     return
-
         if self.active_panel == "players":
             for r in self._players_row_rects:
                 if r["left"] <= x <= r["right"] and r["bottom"] <= y <= r["top"]:
                     pid = r["pid"]
                     self.selected_player_id = None if self.selected_player_id == pid else pid
                     return
-
         for hb in self._world_player_hitboxes:
             if hb["left"] <= x <= hb["right"] and hb["bottom"] <= y <= hb["top"]:
                 pid = hb["pid"]
@@ -1115,13 +989,11 @@ class GameView(arcade.View):
                 self.typing_chat = True
             return
 
-        # Skills
         if symbol == arcade.key.KEY_1:
             if self.cooldowns["life_boost"] <= 0:
                 self.guy_hp = min(self.max_hp, self.guy_hp + 20)
                 self.cooldowns["life_boost"] = self.COOLDOWN_MAX["life_boost"]
                 self.protocol.send_skill("life_boost")
-
         if symbol == arcade.key.KEY_2:
             if not self.is_speed_boosted and self.cooldowns["speed_boost"] <= 0:
                 self.guy_speed = 12
@@ -1129,7 +1001,6 @@ class GameView(arcade.View):
                 self.is_speed_boosted = True
                 self.cooldowns["speed_boost"] = self.COOLDOWN_MAX["speed_boost"]
                 self.protocol.send_skill("speed_boost")
-
         if symbol == arcade.key.KEY_3:
             if not self.shield_active and self.cooldowns["shield"] <= 0:
                 self.shield_active = True
@@ -1137,24 +1008,20 @@ class GameView(arcade.View):
                 self.cooldowns["shield"] = self.COOLDOWN_MAX["shield"]
                 self.protocol.send_skill("shield")
 
-        # Weapons
         if symbol == arcade.key.T:
             self.gun_equipped = not self.gun_equipped
             if self.gun_equipped:
                 self.sword_equipped = False
             self.protocol.send_coordinates(self.guy_sprite.center_x, self.guy_sprite.center_y, self.last_direction,
                                            "gun" if self.gun_equipped else False)
-
         if symbol == arcade.key.Y:
             self.sword_equipped = not self.sword_equipped
             if self.sword_equipped:
                 self.gun_equipped = False
             self.protocol.send_coordinates(self.guy_sprite.center_x, self.guy_sprite.center_y, self.last_direction,
                                            "sword" if self.sword_equipped else False)
-
         if symbol == arcade.key.SPACE and self.gun_equipped:
             self.shoot_bullet()
-
         if symbol == arcade.key.SPACE and self.sword_equipped and not self.sword_swinging:
             self.sword_swinging = True
             self.sword_swing_progress = 0.0
@@ -1216,11 +1083,9 @@ class GameView(arcade.View):
     def _sync_other_guns(self, players_positions):
         gun_offsets = {"up": (40, -10), "down": (-33, -40), "left": (-35, -16), "right": (35, -16)}
         current_pids = {pid for _, (pid, x, y, d, equipped, hp) in players_positions.items()}
-
         for pid in list(self.other_gun_sprites.keys()):
             if pid not in current_pids:
                 self.other_gun_list.remove(self.other_gun_sprites.pop(pid))
-
         for key, (pid, x, y, direction, equipped, hp) in players_positions.items():
             if pid == player_id:
                 continue
@@ -1240,16 +1105,13 @@ class GameView(arcade.View):
 
     def _sync_other_swords(self, players_positions, sword_swings, delta_time=0.0):
         current_pids = {pid for _, (pid, x, y, d, equipped, hp) in players_positions.items()}
-
         for pid in list(self.other_sword_sprites.keys()):
             if pid not in current_pids:
                 self.other_sword_list.remove(self.other_sword_sprites.pop(pid))
                 self.other_sword_swings.pop(pid, None)
-
         for pid, swing_dir in sword_swings.items():
             if pid >= 0 and pid not in self.other_sword_swings:
                 self.other_sword_swings[pid] = [0.0, swing_dir]
-
         for key, (pid, x, y, direction, equipped, hp) in players_positions.items():
             if pid == player_id:
                 continue
@@ -1263,18 +1125,14 @@ class GameView(arcade.View):
                 sword.texture = self.sword_textures["down"]
                 self.other_sword_sprites[pid] = sword
                 self.other_sword_list.append(sword)
-
             sword = self.other_sword_sprites[pid]
-
             if pid in self.other_sword_swings:
                 self.other_sword_swings[pid][0] += self.sword_swing_speed * delta_time
                 if self.other_sword_swings[pid][0] >= 1.0:
                     del self.other_sword_swings[pid]
-
             is_swinging = pid in self.other_sword_swings
             swing_progress = self.other_sword_swings[pid][0] if is_swinging else 0.0
             swing_dir = self.other_sword_swings[pid][1] if is_swinging else direction
-
             self._position_sword_sprite(sword, x, y, swing_dir, swing_progress)
 
     def _sync_bullets(self, server_bullets):
@@ -1298,7 +1156,7 @@ class GameView(arcade.View):
             if id_ < 0 and id_ not in self.monster_sword_swings:
                 self.monster_sword_swings[id_] = [0.0, swing_dir]
         for mid, (x, y, direction, mtype) in self.monsters_pos.items():
-            if mtype == 2:  # ranged
+            if mtype == 2:
                 if mid not in self.monster_gun_sprites:
                     gun = arcade.Sprite(scale=0.3)
                     gun.texture = self.gun_textures["down"]
@@ -1308,7 +1166,7 @@ class GameView(arcade.View):
                 gun.texture = self.gun_textures[direction]
                 ox, oy = gun_offsets[direction]
                 gun.position = (x + ox, y + oy)
-            else:  # melee
+            else:
                 if mid not in self.monster_sword_sprites:
                     sword = arcade.Sprite(scale=0.1)
                     sword.texture = self.sword_textures["down"]
@@ -1357,7 +1215,6 @@ class GameView(arcade.View):
             self.my_pid = getattr(self.protocol, "player_id", None)
             self.my_username = getattr(self.protocol, "username", None)
 
-        # Monster sync
         self.monsters_pos = self.protocol.get_monsters()
         current_ids = set(self.monsters_pos.keys())
         existing_ids = set(self.monster_sprites.keys())
@@ -1383,37 +1240,27 @@ class GameView(arcade.View):
         self.monsters_list.update_animation(delta_time)
         self._sync_monster_weapons(delta_time)
 
-        # Movement
         self.guy_sprite.change_x = (self.directions['right'] - self.directions['left']) * self.guy_speed
         self.guy_sprite.change_y = (self.directions['up'] - self.directions['down']) * self.guy_speed
-
         self.collision_ig.update()
-
         self.guy_x, self.guy_y = self.guy_sprite.position
-
-        # Load new chunks
         self._load_visible_chunks()
-
-        # Animations
         self.guy_sprite.update_animation(delta_time)
-        MOVING_GRACE = 0.12
 
+        MOVING_GRACE = 0.12
         for key, (pid, x, y, direction, equipped, hp) in self.other_players_positions.items():
             if pid == player_id:
                 continue
             if pid not in self.other_sprites:
                 continue
-
             prev = self._prev_other_positions.get(pid)
             if prev != (x, y):
                 self._other_moving_timer[pid] = MOVING_GRACE
             self._prev_other_positions[pid] = (x, y)
-
             timer = self._other_moving_timer.get(pid, 0.0)
             is_moving = timer > 0.0
             if is_moving:
                 self._other_moving_timer[pid] = max(0.0, timer - delta_time)
-
             sprite = self.other_sprites[pid]["sprite"]
             anim = self.anim_from_dir(direction)
             if sprite.animation != anim:
@@ -1441,21 +1288,18 @@ class GameView(arcade.View):
             self.guy_sprite.current_frame = 0
             self.guy_sprite.animation = self.anim_from_dir(self.last_direction)
 
-        # Bullets
         self.bullet_list.update()
         for bullet in list(self.bullet_list):
             bullet.lifespan -= delta_time
             if bullet.lifespan <= 0:
                 bullet.remove_from_sprite_lists()
 
-        # Gun position
         if self.gun_equipped:
             self.gun_sprite.texture = self.gun_textures[self.last_direction]
             offsets = {"up": (40, -10), "down": (-33, -40), "left": (-35, -16), "right": (35, -16)}
             ox, oy = offsets[self.last_direction]
             self.gun_sprite.position = (self.guy_x + ox, self.guy_y + oy)
 
-        # Sword
         if self.sword_equipped:
             if self.sword_swinging:
                 self.sword_swing_progress += self.sword_swing_speed * delta_time
@@ -1464,37 +1308,26 @@ class GameView(arcade.View):
                     self.sword_swinging = False
             else:
                 self.sword_swing_progress = 0.0
-            self._position_sword_sprite(
-                self.sword_sprite,
-                self.guy_x, self.guy_y,
-                self.last_direction,
-                self.sword_swing_progress,
-            )
+            self._position_sword_sprite(self.sword_sprite, self.guy_x, self.guy_y, self.last_direction, self.sword_swing_progress)
 
-        # Shield
         if self.shield_active:
             self.shield_timer -= delta_time
             if self.shield_timer <= 0:
                 self.shield_active = False
 
-        # Speed boost
         if self.speed_boost_timer > 0:
             self.speed_boost_timer -= delta_time
             if self.speed_boost_timer <= 0:
                 self.guy_speed = 5
                 self.is_speed_boosted = False
 
-        # Cooldowns
         for skill in self.cooldowns:
             if self.cooldowns[skill] > 0:
                 self.cooldowns[skill] = max(0.0, self.cooldowns[skill] - delta_time)
 
-        # Sync network
         self._sync_bullets(self.protocol.get_bullets())
         self._sync_other_guns(self.other_players_positions)
         self._sync_other_swords(self.other_players_positions, self.protocol.get_sword_swings(), delta_time)
-
-        # Camera
         self.camera.position = self.guy_x, self.guy_y
 
     def add_item(self, item):
@@ -1525,10 +1358,9 @@ async def main():
     config.verify_mode = False
     config.idle_timeout = 3600.0
 
-    # Create initial connection
     connection_manager = connect("127.0.0.1", 9999, configuration=config, create_protocol=GameClient)
     async with connection_manager as protocol:
-        protocol.connection_manager = connection_manager  # Keep alive!
+        protocol.connection_manager = connection_manager
 
         global root
         root = tk.Tk()
@@ -1560,7 +1392,6 @@ async def main():
             window.dispatch_events()
             game_view.on_update(dt)
 
-            # Use game_view.protocol (tracks reconnections) instead of original protocol
             current_protocol = game_view.protocol
             game_view.other_players_positions = current_protocol.get_players()
 
@@ -1572,7 +1403,6 @@ async def main():
             game_view.on_draw()
             window.flip()
 
-            # Networking
             net_timer += dt
             moving = any(game_view.directions.values())
             if net_timer >= 0.05 and moving:
@@ -1584,7 +1414,6 @@ async def main():
                     direction,
                     equipped
                 )
-                # Note: Mirror connections are read-only and don't send coordinates
                 net_timer = 0.0
 
             if game_view.send_chat_msg:
