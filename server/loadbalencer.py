@@ -108,7 +108,7 @@ def handle_player_position(pid, x, y, reporting_port):
                 if current_time - last_authority >= AUTHORITY_COOLDOWN:
                     # STEP 1: Drop mirror to target server (it's about to become primary!)
                     if pid in player_mirror and player_mirror[pid] == core_port:
-                        send_drop_to_server(pid, core_port)  # Use send_drop_to_server, not send_drop!
+                        send_drop_to_server(pid, core_port)
                         print(f"[LB] Dropped mirror to {core_port} before AUTHORITY (will become primary)")
                         del player_mirror[pid]
                         if pid in player_mirror_exit_ticks:

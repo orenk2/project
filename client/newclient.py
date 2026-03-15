@@ -689,27 +689,12 @@ class GameView(arcade.View):
             y = sprite_data['y'] + TILE_PIXEL_SIZE // 2
             texture_path = sprite_data['texture']
 
-            # Load texture for collision layers (makes them visible)
+            # Create colored rectangles for collision layers (purple and black)
             if layer_name in ('obstacles', 'collisions'):
-                if texture_path not in self.texture_cache:
-                    try:
-                        self.texture_cache[texture_path] = arcade.load_texture(texture_path)
-                    except Exception as e:
-                        print(f"[TEXTURE] Failed to load collision texture {texture_path}: {e}")
-                        # Fallback: create empty sprite if texture fails
-                        sprite = arcade.Sprite()
-                        sprite.center_x = x
-                        sprite.center_y = y
-                        sprite.width = TILE_PIXEL_SIZE
-                        sprite.height = TILE_PIXEL_SIZE
-                        self.sprite_list_obstacles.append(sprite)
-                        self.chunk_sprites[chunk_key].append(sprite)
-                        collision_count += 1
-                        continue
-
-                texture = self.texture_cache[texture_path]
-                sprite = arcade.Sprite(scale=4)
-                sprite.texture = texture
+                sprite = arcade.SpriteSolidColor(TILE_PIXEL_SIZE, TILE_PIXEL_SIZE,
+                                                 (75, 0, 130) if (
+                                                                             x // TILE_PIXEL_SIZE + y // TILE_PIXEL_SIZE) % 2 == 0 else (
+                                                     0, 0, 0))
                 sprite.center_x = x
                 sprite.center_y = y
                 self.sprite_list_obstacles.append(sprite)
@@ -752,7 +737,7 @@ class GameView(arcade.View):
 
         # Kicked screen
         if getattr(self.protocol, 'kicked', False):
-            arcade.set_background_color(arcade.color.BLACK)
+            arcade.set_background_color((75, 0, 130))  # Purple background
             self.clear()
             arcade.draw_text("GAME OVER", self.guy_x, self.guy_y + 50,
                              arcade.color.RED, font_size=50, anchor_x="center", bold=True)
