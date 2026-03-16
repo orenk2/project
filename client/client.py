@@ -192,6 +192,9 @@ class GameClient(QuicConnectionProtocol):
                     global player_id
                     player_id = int(msg[2])
                     self.player_id = int(msg[2])
+                    GameView.guy_x = int(msg[3])
+                    GameView.guy_y = int(msg[4])
+                    GameView.inventory = {i: int(v) for i, v in enumerate(msg[5].split("|"))}
                 else:
                     tk.Label(root, text="username or password incorrect", fg="red").grid(row=5, column=2, columnspan=2)
                 return
@@ -479,8 +482,6 @@ class GameView(arcade.View):
         self.monster_sprites = {}
         self.monsters_pos = {}
 
-        self.guy_x = 1700
-        self.guy_y = 2100
         self.chat = ""
         self.send_chat_msg = False
         self.guy_speed = 5

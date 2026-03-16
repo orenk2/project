@@ -11,3 +11,7 @@ server/db/*.db
 __pycache__/
 *.pyc
 .idea/
+
+
+#amit added it and dont know where to put it
+client/dist/

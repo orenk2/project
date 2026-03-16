@@ -1,6 +1,11 @@
 import socket
 import threading
 import time
+from db.db import (
+    add_player, get_player_id, existing_user,
+    load_inventory, save_inventory, create_db,
+    save_player_state, get_player_position
+)
 
 last_resize_time = 0
 RESIZE_COOLDOWN = 5
@@ -35,22 +40,141 @@ server_load = {}  # port -> tick time
 player_authority_cooldown = {}  # pid -> time.time() of last AUTHORITY command
 player_mirror_cooldown = {}  # pid -> time.time() when mirrors can be created again
 
-AUTHORITY_COOLDOWN = 1.0  # Don't send another AUTHORITY for 1 second
-MIRROR_DELAY_AFTER_AUTHORITY = 2.0  # Wait 2 seconds after AUTHORITY before creating mirror
+AUTHORITY_COOLDOWN = 1.0
+MIRROR_DELAY_AFTER_AUTHORITY = 2.0
+
+# ── DB lock (one writer at a time) ────────────────────────────────────────────
+db_lock = threading.Lock()
+# ──────────────────────────────────────────────────────────────────────────────
+
+
+def handle_db_request(cmd, conn):
+    """
+    Execute a DB command requested by a game server and send DBREPLY back.
+
+    Protocol (server → LB):
+        DB:get_player_id:<username>:<password>
+        DB:existing_user:<username>
+        DB:add_player:<username>:<password>
+        DB:load_inventory:<player_id>
+        DB:save_inventory:<player_id>:<s1>:<s2>:<s3>:<s4>:<s5>
+
+    Protocol (LB → server):
+        DBREPLY:<result>\n
+        where <result> is a pipe-separated list of values, or "None".
+    """
+    parts = cmd.split(":", 1)        # ["DB", "get_player_id:alice:secret"]
+    sub = parts[1] if len(parts) > 1 else ""
+    sub_parts = sub.split(":")
+
+    op = sub_parts[0]
+    result = None
+
+    try:
+        with db_lock:
+            if op == "get_player_id":
+                username, password = sub_parts[1], sub_parts[2]
+                row = get_player_id(username, password)
+                result = str(row[0]) if row else "None"
+
+            elif op == "get_player_position":
+                player_id = sub_parts[1]
+                row = get_player_position(player_id)
+                result = f"{row[0]}|{row[1]}" if row else "None"
+
+            elif op == "existing_user":
+                username = sub_parts[1]
+                row = existing_user(username)
+                result = str(row[0]) if row else "None"
+
+            elif op == "add_player":
+                username, password = sub_parts[1], sub_parts[2]
+                new_id = add_player(username, password)
+                result = str(new_id)
+
+            elif op == "load_inventory":
+                player_id = int(sub_parts[1])
+                items = load_inventory(player_id)
+                result = "|".join(str(i) for i in items)
+
+            elif op == "save_inventory":
+                player_id = int(sub_parts[1])
+                items = [int(sub_parts[i]) for i in range(2, 7)]
+                save_inventory(player_id, items)
+                result = "ok"
+
+            elif op == "save_player_state":
+                player_id = int(sub_parts[1])
+                x = int(sub_parts[2])
+                y = int(sub_parts[3])
+                items = [int(sub_parts[i]) for i in range(4, 9)]
+                save_player_state(player_id, x, y, items)
+                result = "ok"
+
+            else:
+                result = "None"
+
+    except Exception as e:
+        print(f"[DB ERROR] {e}")
+        result = "None"
+
+    try:
+        conn.send(f"DBREPLY:{result}\n".encode())
+    except Exception as e:
+        print(f"[DB REPLY ERROR] {e}")
 
 
 def handle_server(conn, addr):
+    """
+    Handles a new TCP connection from a game server.
+    The first message determines the channel type:
+      REGISTER:<port>     — control channel (AUTHORITY / MIRROR / DROP / POS / TICK)
+      REGISTER_DB:<port>  — DB channel (DB: requests only, replies sent back inline)
+    """
     print(f"GameServer connected from {addr}")
     try:
+        # Peek at the first message to decide channel type
         buffer = ""
-        while True:
-            data = conn.recv(1024)
-            if not data:
-                break
-            buffer += data.decode()
-            while "\n" in buffer:
-                msg, buffer = buffer.split("\n", 1)
-                process_message(msg.strip(), conn)
+        while "\n" not in buffer:
+            chunk = conn.recv(1024)
+            if not chunk:
+                return
+            buffer += chunk.decode()
+
+        first_msg, buffer = buffer.split("\n", 1)
+        first_msg = first_msg.strip()
+
+        if first_msg.startswith("REGISTER_DB:"):
+            # ── DB-only channel ───────────────────────────────────────────────
+            port = int(first_msg.split(":")[1])
+            print(f"[LB] DB channel registered for server {port}")
+            # Reuse any remaining buffer data then keep reading DB requests
+            while True:
+                while "\n" in buffer:
+                    msg, buffer = buffer.split("\n", 1)
+                    msg = msg.strip()
+                    if msg.startswith("DB:"):
+                        handle_db_request(msg, conn)
+                data = conn.recv(4096)
+                if not data:
+                    break
+                buffer += data.decode()
+
+        else:
+            # ── Control channel ───────────────────────────────────────────────
+            process_message(first_msg, conn)
+            while True:
+                while "\n" in buffer:
+                    msg, buffer = buffer.split("\n", 1)
+                    msg = msg.strip()
+                    if not msg:
+                        continue
+                    process_message(msg, conn)
+                data = conn.recv(4096)
+                if not data:
+                    break
+                buffer += data.decode()
+
     except Exception as e:
         print("Server disconnected", e)
     finally:
@@ -62,10 +186,6 @@ def handle_server(conn, addr):
 
 
 def handle_player_position(pid, x, y, reporting_port):
-    """
-    reporting_port: the server port that sent this POS update —
-                    i.e. the server the player is currently connected to.
-    """
     overlap_ports = []
     core_port = None
 
@@ -99,29 +219,23 @@ def handle_player_position(pid, x, y, reporting_port):
     # ── AUTHORITY ─────────────────────────────────────────────────────────────
     if core_port is not None:
         if player_primary.get(pid) != core_port:
-            # Only redirect if NOT already on correct server AND cooldown expired
             if reporting_port != core_port:
                 current_time = time.time()
                 last_authority = player_authority_cooldown.get(pid, 0)
 
-                # Check cooldown to prevent infinite reconnection loops
                 if current_time - last_authority >= AUTHORITY_COOLDOWN:
-                    # STEP 1: Drop mirror to target server (it's about to become primary!)
                     if pid in player_mirror and player_mirror[pid] == core_port:
                         send_drop_to_server(pid, core_port)
                         del player_mirror[pid]
                         if pid in player_mirror_exit_ticks:
                             del player_mirror_exit_ticks[pid]
 
-                    # STEP 2: Send AUTHORITY to redirect client
                     send_authority(pid, core_port, reporting_port)
                     player_authority_cooldown[pid] = current_time
                     print(f"[LB] Player {pid}: {reporting_port} → {core_port}")
 
-                    # STEP 3: Update primary server
                     player_primary[pid] = core_port
             else:
-                # Already on correct server, just update
                 player_primary[pid] = core_port
     # ──────────────────────────────────────────────────────────────────────────
 
@@ -131,16 +245,13 @@ def handle_player_position(pid, x, y, reporting_port):
         if player_mirror.get(pid) != mirror_port:
             player_mirror[pid] = mirror_port
             send_mirror(pid, mirror_port)
-            # Reset drop counter when entering overlap zone
             player_mirror_exit_ticks[pid] = 0
     else:
-        # Only drop mirror after player has been out of overlap for 5 ticks
-        # This prevents oscillation at the boundary
         if pid in player_mirror:
             player_mirror_exit_ticks[pid] = player_mirror_exit_ticks.get(pid, 0) + 1
             if player_mirror_exit_ticks[pid] >= 5:
                 mirror_port = player_mirror[pid]
-                send_drop_to_server(pid, mirror_port)  # Drop on mirror server, not primary!
+                send_drop_to_server(pid, mirror_port)
                 del player_mirror[pid]
                 del player_mirror_exit_ticks[pid]
     # ──────────────────────────────────────────────────────────────────────────
@@ -154,17 +265,12 @@ def send_drop(pid, port):
 
 
 def send_drop_to_server(pid, target_port):
-    """Send DROP command directly to a specific server port"""
     if target_port in connected_servers:
         msg = f"DROP:{pid}\n"
         connected_servers[target_port].send(msg.encode())
 
 
 def send_authority(pid, new_port, from_port):
-    """
-    Tell the server at from_port to redirect the client (pid) to new_port.
-    from_port is where the player currently is connected.
-    """
     if from_port in connected_servers:
         msg = f"AUTHORITY:{pid}:{new_port}\n"
         connected_servers[from_port].send(msg.encode())
@@ -178,11 +284,13 @@ def send_mirror(pid, mirror_port):
 
 
 def start_load_balancer():
+    create_db()
     server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     server.bind(("0.0.0.0", 9001))
     server.listen()
 
-    print("Load Balancer started on port 9001")
+    print("Load Balancer started on port 9001 (DB centralised)")
 
     while True:
         conn, addr = server.accept()
@@ -212,14 +320,14 @@ def adjust_regions():
     if load_value < 80:
         return
 
-    if overloaded in (9999, 9997):  # left
+    if overloaded in (9999, 9997):
         vertical_split = min(vertical_split + SCREEN_SIZE, MAP_WIDTH - SCREEN_SIZE)
-    elif overloaded in (9998, 9996):  # right
+    elif overloaded in (9998, 9996):
         vertical_split = max(vertical_split - SCREEN_SIZE, SCREEN_SIZE)
 
-    if overloaded in (9999, 9998):  # top
+    if overloaded in (9999, 9998):
         horizontal_split = min(horizontal_split + SCREEN_SIZE, MAP_HEIGHT - SCREEN_SIZE)
-    elif overloaded in (9997, 9996):  # bottom
+    elif overloaded in (9997, 9996):
         horizontal_split = max(horizontal_split - SCREEN_SIZE, SCREEN_SIZE)
 
     rebuild_regions()
@@ -246,11 +354,11 @@ def process_message(msg, conn):
 
     elif msg.startswith("POS"):
         parts = msg.split(":")
-        reporting_port = int(parts[1])  # which server sent this POS
+        reporting_port = int(parts[1])
         pid = int(parts[2])
         x = int(parts[3])
         y = int(parts[4])
-        handle_player_position(pid, x, y, reporting_port)  # pass reporting_port
+        handle_player_position(pid, x, y, reporting_port)
 
 
 if __name__ == "__main__":

@@ -111,3 +111,21 @@ def load_inventory(player_id):
     if row:
         return list(row)
     return [0, 0, 0, 0, 0]
+
+
+def save_player_state(player_id, x, y, items):
+    conn = sqlite3.connect(DB_PATH)
+    cur = conn.cursor()
+    cur.execute("""
+        UPDATE players
+        SET x=?, y=?
+        WHERE id=?
+    """, (x, y, player_id))
+
+    cur.execute("""
+        UPDATE inventory
+        SET slot1=?, slot2=?, slot3=?, slot4=?, slot5=?
+        WHERE player_id=?
+    """, (*items, player_id))
+    conn.commit()
+    conn.close()
