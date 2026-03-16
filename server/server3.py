@@ -178,6 +178,82 @@ class Player:
         return False
 
 
+def connect_to_load_balancer(my_port):
+    """
+    Opens TWO connections to the LB:
+      lb_socket     — async control channel (REGISTER / POS / TICK / AUTHORITY / MIRROR / DROP)
+      lb_db_socket  — synchronous DB channel  (DB: requests / DBREPLY: responses)
+    """
+    global lb_socket, lb_db_socket
+    while True:
+        try:
+            # ── Control channel ───────────────────────────────────────────────
+            ctrl = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            ctrl.connect(("127.0.0.1", 9001))
+            lb_socket = ctrl
+            print("[LB] Control channel connected")
+            ctrl.send((f"REGISTER:{my_port}\n").encode())
+
+            # ── DB channel ────────────────────────────────────────────────────
+            db_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            db_sock.connect(("127.0.0.1", 9001))
+            lb_db_socket = db_sock
+            db_sock.send((f"REGISTER_DB:{my_port}\n").encode())
+            print("[LB] DB channel connected")
+            # ─────────────────────────────────────────────────────────────────
+
+            buffer = ""
+            while True:
+                data = ctrl.recv(1024)
+                if not data:
+                    break
+                buffer += data.decode()
+                while "\n" in buffer:
+                    msg, buffer = buffer.split("\n", 1)
+                    msg = msg.strip()
+
+                    if msg.startswith("AUTHORITY"):
+                        parts = msg.split(":")
+                        pid, new_port = int(parts[1]), int(parts[2])
+                        print(f"[LB] Received AUTHORITY: redirect player {pid} to port {new_port}")
+                        for proto in list(connected_clients):
+                            p = players.get(proto)
+                            if p and p.id == pid:
+                                stream_id = proto._quic.get_next_available_stream_id()
+                                proto._quic.send_stream_data(stream_id, f"connect_to {new_port}".encode(),
+                                                             end_stream=True)
+                                proto.transmit()
+                                print(f"[LB] Sent connect_to {new_port} to player {pid}")
+
+                    elif msg.startswith("MIRROR"):
+                        parts = msg.split(":")
+                        pid, mirror_port = int(parts[1]), int(parts[2])
+                        for proto in list(connected_clients):
+                            p = players.get(proto)
+                            if p and p.id == pid:
+                                stream_id = proto._quic.get_next_available_stream_id()
+                                proto._quic.send_stream_data(stream_id, f"mirror_to {mirror_port}".encode(),
+                                                             end_stream=True)
+                                proto.transmit()
+
+                    elif msg.startswith("DROP"):
+                        parts = msg.split(":")
+                        pid = int(parts[1])
+                        print(f"[LB] Received DROP for player {pid}")
+                        for proto in list(connected_clients):
+                            p = players.get(proto)
+                            if p and p.id == pid:
+                                print(f"[DROP] Closing connection for player {pid}")
+                                proto._quic.close()
+                                break
+
+        except Exception as e:
+            print("[LB] Lost connection, retrying...", e)
+            lb_socket = None
+            lb_db_socket = None
+            time.sleep(3)
+
+
 class GameServer(QuicConnectionProtocol):
     def connection_made(self, transport):
         super().connection_made(transport)
@@ -386,6 +462,16 @@ class GameServer(QuicConnectionProtocol):
             client.transmit()
 
     @staticmethod
+    def send_fps(fps):
+        print("[INFO] Sending FPS")
+        data = f"fps {fps}".encode()
+        for client in connected_clients:
+            client._quic.send_stream_data(client._broadcast_stream_id, data, end_stream=False)
+        for client in connected_clients:
+            client.transmit()
+
+
+    @staticmethod
     def tick_bullets():
         to_remove = []
         for bid, (id, x, y, direction, ticks) in server_bullets.items():
@@ -515,10 +601,25 @@ class GameServer(QuicConnectionProtocol):
 
 async def main():
     async def tick_loop():
+        fps_samples = []
+        last_time = asyncio.get_event_loop().time()
+        fps_max = 80
+        dt = 1 / fps_max
+        tick_count = 0
+
         while True:
             try:
-                dt = 0.05
                 await asyncio.sleep(dt)
+
+                # --- FPS tracking ---
+                now = asyncio.get_event_loop().time()
+                actual_dt = now - last_time
+                last_time = now
+                fps_samples.append(1.0 / actual_dt if actual_dt > 0 else 0)
+                if len(fps_samples) > fps_max:
+                    fps_samples.pop(0)
+                avg_fps = sum(fps_samples) / len(fps_samples)
+                # --------------------
 
                 if connected_clients:
                     GameServer.tick_bullets()
@@ -539,94 +640,22 @@ async def main():
                     except Exception:
                         pass
 
+                tick_count += 1
+                if tick_count % (fps_max*3) == 0:  # every ~3 second
+                    print(f"[SERVER] FPS: {avg_fps:.1f} (target: {fps_max})")
+                    GameServer.send_fps(int(avg_fps))
+
             except Exception:
                 traceback.print_exc()
-
     print(f"[SERVER] Started on port {SERVER_PORT}")
 
     config = QuicConfiguration(is_client=False)
     config.load_cert_chain(certfile="cert.pem", keyfile="key.pem")
     config.idle_timeout = 3600.0
 
-    await serve("0.0.0.0", 9997, configuration=config, create_protocol=GameServer)
+    await serve("0.0.0.0", 9999, configuration=config, create_protocol=GameServer)
     asyncio.create_task(tick_loop())
     await asyncio.get_event_loop().create_future()
-
-
-def connect_to_load_balancer(my_port):
-    """
-    Opens TWO connections to the LB:
-      lb_socket     — async control channel (REGISTER / POS / TICK / AUTHORITY / MIRROR / DROP)
-      lb_db_socket  — synchronous DB channel  (DB: requests / DBREPLY: responses)
-    """
-    global lb_socket, lb_db_socket
-    while True:
-        try:
-            # ── Control channel ───────────────────────────────────────────────
-            ctrl = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            ctrl.connect(("127.0.0.1", 9001))
-            lb_socket = ctrl
-            print("[LB] Control channel connected")
-            ctrl.send((f"REGISTER:{my_port}\n").encode())
-
-            # ── DB channel ────────────────────────────────────────────────────
-            db_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            db_sock.connect(("127.0.0.1", 9001))
-            lb_db_socket = db_sock
-            db_sock.send((f"REGISTER_DB:{my_port}\n").encode())
-            print("[LB] DB channel connected")
-            # ─────────────────────────────────────────────────────────────────
-
-            buffer = ""
-            while True:
-                data = ctrl.recv(1024)
-                if not data:
-                    break
-                buffer += data.decode()
-                while "\n" in buffer:
-                    msg, buffer = buffer.split("\n", 1)
-                    msg = msg.strip()
-
-                    if msg.startswith("AUTHORITY"):
-                        parts = msg.split(":")
-                        pid, new_port = int(parts[1]), int(parts[2])
-                        print(f"[LB] Received AUTHORITY: redirect player {pid} to port {new_port}")
-                        for proto in list(connected_clients):
-                            p = players.get(proto)
-                            if p and p.id == pid:
-                                stream_id = proto._quic.get_next_available_stream_id()
-                                proto._quic.send_stream_data(stream_id, f"connect_to {new_port}".encode(),
-                                                             end_stream=True)
-                                proto.transmit()
-                                print(f"[LB] Sent connect_to {new_port} to player {pid}")
-
-                    elif msg.startswith("MIRROR"):
-                        parts = msg.split(":")
-                        pid, mirror_port = int(parts[1]), int(parts[2])
-                        for proto in list(connected_clients):
-                            p = players.get(proto)
-                            if p and p.id == pid:
-                                stream_id = proto._quic.get_next_available_stream_id()
-                                proto._quic.send_stream_data(stream_id, f"mirror_to {mirror_port}".encode(),
-                                                             end_stream=True)
-                                proto.transmit()
-
-                    elif msg.startswith("DROP"):
-                        parts = msg.split(":")
-                        pid = int(parts[1])
-                        print(f"[LB] Received DROP for player {pid}")
-                        for proto in list(connected_clients):
-                            p = players.get(proto)
-                            if p and p.id == pid:
-                                print(f"[DROP] Closing connection for player {pid}")
-                                proto._quic.close()
-                                break
-
-        except Exception as e:
-            print("[LB] Lost connection, retrying...", e)
-            lb_socket = None
-            lb_db_socket = None
-            time.sleep(3)
 
 
 if __name__ == "__main__":
