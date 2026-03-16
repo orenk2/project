@@ -489,12 +489,12 @@ class GameServer(QuicConnectionProtocol):
         bullet_list = list(server_bullets.items())
         bullet_data = struct.pack("!H", len(bullet_list))
         for bid, (id, x, y, direction, _) in bullet_list:
-            bullet_data += struct.pack("!IiIIf", bid, id, round(x), round(y), direction)
+            bullet_data += struct.pack("!iiiif", bid, id, round(x), round(y), float(direction))
 
         sword_list = list(server_sword_swings.items())
         sword_data = struct.pack("!H", len(sword_list))
         for sid, (id, direction, _) in sword_list:
-            sword_data += struct.pack("!IiB", sid, id, direction)
+            sword_data += struct.pack("!iii", sid, id, direction)
 
         monster_list = list(monsters.items())
         monster_data = struct.pack("!H", len(monster_list))

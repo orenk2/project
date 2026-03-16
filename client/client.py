@@ -236,7 +236,7 @@ class GameClient(QuicConnectionProtocol):
         offset += 2
         new_bullets = {}
         for _ in range(bullet_count):
-            bid, pid, x, y, direction = struct.unpack_from("!IiIIf", data, offset)
+            bid, pid, x, y, direction = struct.unpack_from("!iiiif", data, offset)
             offset += 20
             new_bullets[bid] = (pid, x, y, direction)
         self.server_bullets = new_bullets
@@ -245,8 +245,8 @@ class GameClient(QuicConnectionProtocol):
         offset += 2
         new_swords = {}
         for _ in range(sword_count):
-            sid, pid, direction = struct.unpack_from("!IiB", data, offset)
-            offset += 9
+            sid, pid, direction = struct.unpack_from("!iii", data, offset)
+            offset += 12
             new_swords[pid] = DIR.get(direction, "down")
         self.server_sword_swings = new_swords
 
@@ -486,6 +486,7 @@ class GameView(arcade.View):
         self.send_chat_msg = False
         self.guy_speed = 5
         self.directions = {"left": False, "right": False, "up": False, "down": False}
+        self.auto_move = False
 
         sheet1 = arcade.load_spritesheet("graphics/guysheet1.png")
         texture_list = sheet1.get_texture_grid(size=(128, 128), columns=4, count=16)
@@ -984,6 +985,8 @@ class GameView(arcade.View):
                 self.directions["up"] = True
             if symbol in (arcade.key.DOWN, arcade.key.S):
                 self.directions["down"] = True
+            if symbol == arcade.key.X:
+                self.auto_move = True
 
             if symbol == arcade.key.C:
                 if self.active_panel == "chat":
@@ -1044,6 +1047,8 @@ class GameView(arcade.View):
             self.directions["up"] = False
         if symbol in (arcade.key.DOWN, arcade.key.S):
             self.directions["down"] = False
+        if symbol == arcade.key.X:
+            self.auto_move = False
 
     def anim_from_dir(self, direction):
         if direction == "left":
@@ -1246,8 +1251,11 @@ class GameView(arcade.View):
         self.monsters_list.update_animation(delta_time)
         self._sync_monster_weapons(delta_time)
 
-        self.guy_sprite.change_x = (self.directions['right'] - self.directions['left']) * self.guy_speed
-        self.guy_sprite.change_y = (self.directions['up'] - self.directions['down']) * self.guy_speed
+        if not self.auto_move:
+            self.guy_sprite.change_x = (self.directions['right'] - self.directions['left']) * self.guy_speed
+            self.guy_sprite.change_y = (self.directions['up'] - self.directions['down']) * self.guy_speed
+        else:
+            print("wasd")
         self.collision_ig.update()
         self.guy_x, self.guy_y = self.guy_sprite.position
         self._load_visible_chunks()
