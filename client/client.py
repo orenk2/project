@@ -975,63 +975,63 @@ class GameView(arcade.View):
                     self.send_chat_msg = True
                 self.chat_input = ""
                 return
+        else:
+            if symbol in (arcade.key.LEFT, arcade.key.A):
+                self.directions["left"] = True
+            if symbol in (arcade.key.RIGHT, arcade.key.D):
+                self.directions["right"] = True
+            if symbol in (arcade.key.UP, arcade.key.W):
+                self.directions["up"] = True
+            if symbol in (arcade.key.DOWN, arcade.key.S):
+                self.directions["down"] = True
 
-        if symbol in (arcade.key.LEFT, arcade.key.A):
-            self.directions["left"] = True
-        if symbol in (arcade.key.RIGHT, arcade.key.D):
-            self.directions["right"] = True
-        if symbol in (arcade.key.UP, arcade.key.W):
-            self.directions["up"] = True
-        if symbol in (arcade.key.DOWN, arcade.key.S):
-            self.directions["down"] = True
+            if symbol == arcade.key.C:
+                if self.active_panel == "chat":
+                    self.active_panel = None
+                    self.typing_chat = False
+                else:
+                    self.active_panel = "chat"
+                    self.typing_chat = True
+                return
 
-        if symbol == arcade.key.C:
-            if self.active_panel == "chat":
-                self.active_panel = None
-                self.typing_chat = False
-            else:
-                self.active_panel = "chat"
-                self.typing_chat = True
-            return
+            if symbol == arcade.key.KEY_1:
+                if self.cooldowns["life_boost"] <= 0:
+                    self.guy_hp = min(self.max_hp, self.guy_hp + 20)
+                    self.cooldowns["life_boost"] = self.COOLDOWN_MAX["life_boost"]
+                    self.protocol.send_skill("life_boost")
+            if symbol == arcade.key.KEY_2:
+                if not self.is_speed_boosted and self.cooldowns["speed_boost"] <= 0:
+                    self.guy_speed = 12
+                    self.speed_boost_timer = 4.0
+                    self.is_speed_boosted = True
+                    self.cooldowns["speed_boost"] = self.COOLDOWN_MAX["speed_boost"]
+                    self.protocol.send_skill("speed_boost")
+            if symbol == arcade.key.KEY_3:
+                if not self.shield_active and self.cooldowns["shield"] <= 0:
+                    self.shield_active = True
+                    self.shield_timer = 7.0
+                    self.cooldowns["shield"] = self.COOLDOWN_MAX["shield"]
+                    self.protocol.send_skill("shield")
 
-        if symbol == arcade.key.KEY_1:
-            if self.cooldowns["life_boost"] <= 0:
-                self.guy_hp = min(self.max_hp, self.guy_hp + 20)
-                self.cooldowns["life_boost"] = self.COOLDOWN_MAX["life_boost"]
-                self.protocol.send_skill("life_boost")
-        if symbol == arcade.key.KEY_2:
-            if not self.is_speed_boosted and self.cooldowns["speed_boost"] <= 0:
-                self.guy_speed = 12
-                self.speed_boost_timer = 4.0
-                self.is_speed_boosted = True
-                self.cooldowns["speed_boost"] = self.COOLDOWN_MAX["speed_boost"]
-                self.protocol.send_skill("speed_boost")
-        if symbol == arcade.key.KEY_3:
-            if not self.shield_active and self.cooldowns["shield"] <= 0:
-                self.shield_active = True
-                self.shield_timer = 7.0
-                self.cooldowns["shield"] = self.COOLDOWN_MAX["shield"]
-                self.protocol.send_skill("shield")
-
-        if symbol == arcade.key.T:
-            self.gun_equipped = not self.gun_equipped
-            if self.gun_equipped:
-                self.sword_equipped = False
-            self.protocol.send_coordinates(self.guy_sprite.center_x, self.guy_sprite.center_y, self.last_direction,
-                                           "gun" if self.gun_equipped else False)
-        if symbol == arcade.key.Y:
-            self.sword_equipped = not self.sword_equipped
-            if self.sword_equipped:
-                self.gun_equipped = False
-            self.protocol.send_coordinates(self.guy_sprite.center_x, self.guy_sprite.center_y, self.last_direction,
-                                           "sword" if self.sword_equipped else False)
-        if symbol == arcade.key.SPACE and self.gun_equipped:
-            self.shoot_bullet()
-            play_gun_sound()
-        if symbol == arcade.key.SPACE and self.sword_equipped and not self.sword_swinging:
-            self.sword_swinging = True
-            self.sword_swing_progress = 0.0
-            self.protocol.send_sword_swing(self.last_direction)
+            if symbol == arcade.key.T:
+                self.gun_equipped = not self.gun_equipped
+                if self.gun_equipped:
+                    self.sword_equipped = False
+                self.protocol.send_coordinates(self.guy_sprite.center_x, self.guy_sprite.center_y, self.last_direction,
+                                               "gun" if self.gun_equipped else False)
+            if symbol == arcade.key.Y:
+                self.sword_equipped = not self.sword_equipped
+                if self.sword_equipped:
+                    self.gun_equipped = False
+                self.protocol.send_coordinates(self.guy_sprite.center_x, self.guy_sprite.center_y, self.last_direction,
+                                               "sword" if self.sword_equipped else False)
+            if symbol == arcade.key.SPACE and self.gun_equipped:
+                self.shoot_bullet()
+                play_gun_sound()
+            if symbol == arcade.key.SPACE and self.sword_equipped and not self.sword_swinging:
+                self.sword_swinging = True
+                self.sword_swing_progress = 0.0
+                self.protocol.send_sword_swing(self.last_direction)
 
     def on_key_release(self, symbol: int, modifiers: int) -> None:
         if self.typing_chat:
