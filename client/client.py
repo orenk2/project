@@ -192,10 +192,9 @@ class GameClient(QuicConnectionProtocol):
                     global player_id
                     player_id = int(msg[2])
                     self.player_id = int(msg[2])
-                    GameView.guy_hp = int(msg[3])
-                    GameView.guy_x = int(msg[4])
-                    GameView.guy_y = int(msg[5])
-                    GameView.inventory = {i: int(v) for i, v in enumerate(msg[6].split("|"))}
+                    GameView.guy_x = int(msg[3])
+                    GameView.guy_y = int(msg[4])
+                    GameView.inventory = {i: int(v) for i, v in enumerate(msg[5].split("|"))}
                 else:
                     tk.Label(root, text="username or password incorrect", fg="red").grid(row=5, column=2, columnspan=2)
                 return
@@ -229,9 +228,9 @@ class GameClient(QuicConnectionProtocol):
         offset += 2
         new_positions = {}
         for _ in range(player_count):
-            pid, x, y, direction, equipped = struct.unpack_from("!IIIBB", data, offset)
-            offset += 14
-            new_positions[pid] = (pid, x, y, DIR.get(direction, "down"), EQUIP.get(equipped))
+            pid, x, y, direction, equipped, hp = struct.unpack_from("!IIIBBh", data, offset)
+            offset += 16
+            new_positions[pid] = (pid, x, y, DIR.get(direction, "down"), EQUIP.get(equipped), hp)
         self.players_positions = new_positions
         self.players = list(new_positions.keys())
 
@@ -422,9 +421,6 @@ class GameView(arcade.View):
         self.sprite_list_ground = arcade.SpriteList()
         self.sprite_list_obstacles = arcade.SpriteList()
         self.texture_cache = {}
-        self.guy_x = getattr(GameView, 'guy_x', 1700)
-        self.guy_y = getattr(GameView, 'guy_y', 2100)
-        self.guy_hp = getattr(GameView, 'guy_hp', 100)
         # ──────────────────────────────────────────────────────────────────
 
         self.other_players_positions = {}
@@ -469,6 +465,8 @@ class GameView(arcade.View):
         self.other_sword_sprites = {}
         self.other_sword_list = arcade.SpriteList()
         self.other_sword_swings = {}
+
+        self.guy_hp = 100
         self.max_hp = 100
         self.speed_boost_timer = 0
         self.is_speed_boosted = False
@@ -657,7 +655,7 @@ class GameView(arcade.View):
         self.sprite_list_obstacles.draw()
 
         self._world_player_hitboxes = []
-        for key, (pid, x, y, direction, equipped) in self.other_players_positions.items():
+        for key, (pid, x, y, direction, equipped, hp) in self.other_players_positions.items():
             if pid == player_id:
                 continue
             anim = self.anim_from_dir(direction)
@@ -1092,11 +1090,11 @@ class GameView(arcade.View):
 
     def _sync_other_guns(self, players_positions):
         gun_offsets = {"up": (40, -10), "down": (-33, -40), "left": (-35, -16), "right": (35, -16)}
-        current_pids = {pid for _, (pid, x, y, d, equipped) in players_positions.items()}
+        current_pids = {pid for _, (pid, x, y, d, equipped, hp) in players_positions.items()}
         for pid in list(self.other_gun_sprites.keys()):
             if pid not in current_pids:
                 self.other_gun_list.remove(self.other_gun_sprites.pop(pid))
-        for key, (pid, x, y, direction, equipped) in players_positions.items():
+        for key, (pid, x, y, direction, equipped, hp) in players_positions.items():
             if pid == player_id:
                 continue
             if equipped != "gun":
@@ -1114,7 +1112,7 @@ class GameView(arcade.View):
             gun.position = (x + ox, y + oy)
 
     def _sync_other_swords(self, players_positions, sword_swings, delta_time=0.0):
-        current_pids = {pid for _, (pid, x, y, d, equipped) in players_positions.items()}
+        current_pids = {pid for _, (pid, x, y, d, equipped, hp) in players_positions.items()}
         for pid in list(self.other_sword_sprites.keys()):
             if pid not in current_pids:
                 self.other_sword_list.remove(self.other_sword_sprites.pop(pid))
@@ -1122,7 +1120,7 @@ class GameView(arcade.View):
         for pid, swing_dir in sword_swings.items():
             if pid >= 0 and pid not in self.other_sword_swings:
                 self.other_sword_swings[pid] = [0.0, swing_dir]
-        for key, (pid, x, y, direction, equipped) in players_positions.items():
+        for key, (pid, x, y, direction, equipped, hp) in players_positions.items():
             if pid == player_id:
                 continue
             if equipped != "sword":
@@ -1258,7 +1256,7 @@ class GameView(arcade.View):
         self.guy_sprite.update_animation(delta_time)
 
         MOVING_GRACE = 0.12
-        for key, (pid, x, y, direction, equipped) in self.other_players_positions.items():
+        for key, (pid, x, y, direction, equipped, hp) in self.other_players_positions.items():
             if pid == player_id:
                 continue
             if pid not in self.other_sprites:

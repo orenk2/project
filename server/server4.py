@@ -102,9 +102,9 @@ def remote_save_inventory(player_id: int, items: list):
     db_query(f"save_inventory:{player_id}:{slots}")
 
 
-def remote_save_player_state(player_id, hp, x, y, items):
+def remote_save_player_state(player_id, x, y, items):
     slots = ":".join(str(i) for i in items)
-    db_query(f"save_player_state:{player_id}:{hp}:{x}:{y}:{slots}")
+    db_query(f"save_player_state:{player_id}:{x}:{y}:{slots}")
 
 
 def remote_load_player_state(player_id):
@@ -113,15 +113,8 @@ def remote_load_player_state(player_id):
         x, y = 1700, 2100
     else:
         x, y = int(cords.split("|")[0]), int(cords.split("|")[1])
-    hp = db_query(f"get_player_hp:{player_id}")
     r = db_query(f"load_inventory:{player_id}")
-    return (hp, x, y), [int(z) for z in r.split("|")]
-
-
-def remote_load_hp(player_id):
-    hp = db_query(f"get_player_position:{player_id}")
-    return int(hp)
-
+    return (x, y), [int(z) for z in r.split("|")]
 
 # ──────────────────────────────────────────────────────────────────────────────
 
@@ -211,8 +204,7 @@ class GameServer(QuicConnectionProtocol):
                 if p:
                     # Save inventory on disconnect
                     if p.id is not None:
-                        p.hp = 50
-                        remote_save_player_state(p.id, p.hp, p.x, p.y, p.inventory)
+                        remote_save_player_state(p.id,p.x, p.y, p.inventory)
                     to_remove_b = [bid for bid, bdata in server_bullets.items() if bdata[0] == p.id]
                     for bid in to_remove_b:
                         del server_bullets[bid]
@@ -252,21 +244,15 @@ class GameServer(QuicConnectionProtocol):
                         new_id = 0
                     if got_in and players.id_exists(new_id):
                         got_in = False
-                    msg = f"login {got_in} {new_id}".encode()
                     if got_in:
                         p = players.get(self)
                         p.id = new_id
                         p.last_move_time = time.time()
                         p.login_time = time.time()
-                        (hp, x, y), inventory = remote_load_player_state(new_id)
-                        p.hp = int(hp)
-                        p.x = x
-                        p.y = y
-                        p.inventory = inventory
+                        (p.x, p.y), p.inventory = remote_load_player_state(new_id)
                         p.username = username
                         print(f"[LOGIN] Player {new_id} ({username}) logged in")
-                        inv_str = "|".join(str(i) for i in p.inventory)
-                        msg = f"login {got_in} {new_id} {p.hp} {p.x} {p.y} {inv_str}".encode()
+                    msg = f"login {got_in} {new_id}".encode()
                     self._quic.send_stream_data(event.stream_id, msg, end_stream=False)
                     self.transmit()
 
@@ -516,7 +502,7 @@ class GameServer(QuicConnectionProtocol):
         player_list = [p for p in players.all() if p.id is not None]
         player_data = struct.pack("!H", len(player_list))
         for p in player_list:
-            player_data += struct.pack("!IIIBB", p.id, p.x, p.y, p.direction, p.equipped)
+            player_data += struct.pack("!IIIBBh", p.id, p.x, p.y, p.direction, p.equipped, p.hp)
 
         bullet_list = list(server_bullets.items())
         bullet_data = struct.pack("!H", len(bullet_list))
