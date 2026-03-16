@@ -576,7 +576,7 @@ async def main():
     config.load_cert_chain(certfile="cert.pem", keyfile="key.pem")
     config.idle_timeout = 3600.0
 
-    await serve("0.0.0.0", 9999, configuration=config, create_protocol=GameServer)
+    await serve("0.0.0.0", 9996, configuration=config, create_protocol=GameServer)
     asyncio.create_task(tick_loop())
     await asyncio.get_event_loop().create_future()
 
