@@ -391,6 +391,16 @@ class GameServer(QuicConnectionProtocol):
             client.transmit()
 
     @staticmethod
+    def send_fps(fps):
+        print("[INFO] Sending FPS")
+        data = f"fps {fps}".encode()
+        for client in connected_clients:
+            client._quic.send_stream_data(client._broadcast_stream_id, data, end_stream=False)
+        for client in connected_clients:
+            client.transmit()
+
+
+    @staticmethod
     def tick_bullets():
         to_remove = []
         for bid, (id, x, y, direction, ticks) in server_bullets.items():
@@ -520,10 +530,25 @@ class GameServer(QuicConnectionProtocol):
 
 async def main():
     async def tick_loop():
+        fps_samples = []
+        last_time = asyncio.get_event_loop().time()
+        fps_max = 80
+        dt = 1 / fps_max
+        tick_count = 0
+
         while True:
             try:
-                dt = 0.05
                 await asyncio.sleep(dt)
+
+                # --- FPS tracking ---
+                now = asyncio.get_event_loop().time()
+                actual_dt = now - last_time
+                last_time = now
+                fps_samples.append(1.0 / actual_dt if actual_dt > 0 else 0)
+                if len(fps_samples) > fps_max:
+                    fps_samples.pop(0)
+                avg_fps = sum(fps_samples) / len(fps_samples)
+                # --------------------
 
                 if connected_clients:
                     GameServer.tick_bullets()
@@ -544,9 +569,13 @@ async def main():
                     except Exception:
                         pass
 
+                tick_count += 1
+                if tick_count % (fps_max*3) == 0:  # every ~3 second
+                    print(f"[SERVER] FPS: {avg_fps:.1f} (target: {fps_max})")
+                    GameServer.send_fps(int(avg_fps))
+
             except Exception:
                 traceback.print_exc()
-
     print(f"[SERVER] Started on port {SERVER_PORT}")
 
     config = QuicConfiguration(is_client=False)
