@@ -20,12 +20,12 @@ def create_db():
     print("Database created and schema applied!")
 
 
-def add_player(username, password,hp = 100, x=1700, y=2100):
+def add_player(username, password, x=1700, y=2100):
     conn = sqlite3.connect(DB_PATH, timeout=5)
     cur = conn.cursor()
     cur.execute(
-        "INSERT INTO players (username, password, hp, x, y) VALUES (?, ?, ?, ?, ?)",
-        (username, password, hp, x, y)
+        "INSERT INTO players (username, password, x, y) VALUES (?, ?, ?, ?)",
+        (username, password, x, y)
     )
     player_id = cur.lastrowid
     # create empty inventory row for this player
@@ -113,14 +113,14 @@ def load_inventory(player_id):
     return [0, 0, 0, 0, 0]
 
 
-def save_player_state(player_id,hp, x, y, items):
+def save_player_state(player_id, x, y, items):
     conn = sqlite3.connect(DB_PATH)
     cur = conn.cursor()
     cur.execute("""
         UPDATE players
-        SET hp = ?, x=?, y=?
+        SET x=?, y=?
         WHERE id=?
-    """, (hp, x, y, player_id))
+    """, (x, y, player_id))
 
     cur.execute("""
         UPDATE inventory
@@ -129,12 +129,3 @@ def save_player_state(player_id,hp, x, y, items):
     """, (*items, player_id))
     conn.commit()
     conn.close()
-
-
-def load_hp(player_id):
-    conn = sqlite3.connect(DB_PATH)
-    cursor = conn.cursor()
-    cursor.execute("SELECT hp FROM players WHERE id = ?", (player_id,))
-    result = cursor.fetchone()
-    conn.close()
-    return result[0]
