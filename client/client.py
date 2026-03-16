@@ -231,6 +231,8 @@ class GameClient(QuicConnectionProtocol):
                 line = "".join(msg[1:])
                 self.inbox_chat.append(line)
                 return
+            elif msg[0] == "fps":
+                print(msg)
 
     def _parse_state_packet(self, data: bytes):
         DIR = {1: "up", 2: "left", 3: "down", 4: "right"}
@@ -1001,7 +1003,11 @@ class GameView(arcade.View):
             if symbol in (arcade.key.DOWN, arcade.key.S):
                 self.directions["down"] = True
             if symbol == arcade.key.X:
-                self.auto_move = True
+                if not self.auto_move:
+                    self.auto_move = True
+                else:
+                    self.auto_move = False
+                    self.directions = {"left": False, "right": False, "up": False, "down": False}
 
             if symbol == arcade.key.C:
                 if self.active_panel == "chat":
@@ -1062,9 +1068,6 @@ class GameView(arcade.View):
             self.directions["up"] = False
         if symbol in (arcade.key.DOWN, arcade.key.S):
             self.directions["down"] = False
-        if symbol == arcade.key.X:
-            self.auto_move = False
-            self.directions = {"left": False, "right": False, "up": False, "down": False}
 
     def anim_from_dir(self, direction):
         if direction == "left":
@@ -1401,11 +1404,14 @@ class GameView(arcade.View):
 
     def handle_automove(self):
         self.directions = {"left": False, "right": False, "up": False, "down": False}
+
         if not self.monsters_pos:
             return 0, 0
+
         closest_distance = None
         closest_dx = 0
         closest_dy = 0
+
         for mid, (mx, my, mondir, mtype) in self.monsters_pos.items():
             dx = self.guy_x - mx
             dy = self.guy_y - my
@@ -1420,17 +1426,6 @@ class GameView(arcade.View):
             return 0, 0
 
         angle = math.atan2(closest_dy, closest_dx)
-        angle_deg = math.degrees(angle)
-
-        if -45 <= angle_deg <= 45:
-            self.directions["right"] = True
-        elif 45 < angle_deg <= 135:
-            self.directions["up"] = True
-        elif -135 <= angle_deg < -45:
-            self.directions["down"] = True
-        else:
-            self.directions["left"] = True
-
         dx = math.cos(angle)
         dy = math.sin(angle)
 
@@ -1438,15 +1433,29 @@ class GameView(arcade.View):
         step_y = dy * self.guy_speed
 
         if not self.will_collide(step_x, step_y):
+            if abs(dx) >= abs(dy):
+                self.directions["right" if dx > 0 else "left"] = True
+            else:
+                self.directions["up" if dy > 0 else "down"] = True
             return dx, dy
-        elif not self.will_collide(0, abs(step_y) * self.guy_speed):
-            return 0, abs(dy)
-        elif not self.will_collide(abs(step_x) * self.guy_speed, 0):
-            return abs(dx), 0
-        elif not self.will_collide(-abs(step_x) * self.guy_speed, 0):
-            return -abs(dx), 0
-        else:
-            return 0, -abs(dy)
+
+        if not self.will_collide(0, self.guy_speed):
+            self.directions["up"] = True
+            return 0, 1
+
+        if not self.will_collide(self.guy_speed, 0):
+            self.directions["right"] = True
+            return 1, 0
+
+        if not self.will_collide(-self.guy_speed, 0):
+            self.directions["left"] = True
+            return -1, 0
+
+        if not self.will_collide(0, -self.guy_speed):
+            self.directions["down"] = True
+            return 0, -1
+
+        return 0, 0
 
 
 async def main():

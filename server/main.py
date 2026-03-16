@@ -31,8 +31,8 @@ COOLDOWN_TIMES = {
 }
 
 monsters = {
-    -1: (1850, 2100, 5, 27, "close", 0), #id : (x,y,dir,speed,type,last_attack)
-    -2: (1550, 2000, 5, 21, "far", 0),
+    -1: (1850, 2100, 5, 225, "close", 0), #id : (x,y,dir,speed,type,last_attack)
+    -2: (1550, 2000, 5, 130, "far", 0),
 }
 
 
@@ -391,6 +391,15 @@ class GameServer(QuicConnectionProtocol):
             client.transmit()
 
     @staticmethod
+    def send_fps(fps):
+        print("[INFO] Sending FPS")
+        data = f"fps {fps}".encode()
+        for client in connected_clients:
+            client._quic.send_stream_data(client._broadcast_stream_id, data, end_stream=False)
+        for client in connected_clients:
+            client.transmit()
+
+    @staticmethod
     def tick_bullets():
         to_remove = []
         for bid, (id, x, y, direction, ticks) in server_bullets.items():
@@ -475,8 +484,8 @@ class GameServer(QuicConnectionProtocol):
                     GameServer.handle_monster_attack(mid, mtype, mx, my,angle_deg,mondir)
                     last_attack = now
             else:
-                mx += (speed/2) * math.cos(angle)
-                my += (speed/2) * math.sin(angle)
+                mx += speed * math.cos(angle) * dt
+                my += speed * math.sin(angle) * dt
             monsters[mid] = (round(mx, 2), round(my, 2), mondir, speed, mtype, last_attack)
 
     @staticmethod
@@ -507,10 +516,24 @@ class GameServer(QuicConnectionProtocol):
 
 async def main():
     async def tick_loop():
+        fps_samples = []
+        last_time = asyncio.get_event_loop().time()
+        tick_count = 0
+        fps_max = 20
+        dt = 1 / fps_max
         while True:
             try:
-                dt = 0.05
                 await asyncio.sleep(dt)
+
+                # --- FPS tracking ---
+                now = asyncio.get_event_loop().time()
+                actual_dt = now - last_time
+                last_time = now
+                fps_samples.append(1.0 / actual_dt if actual_dt > 0 else 0)
+                if len(fps_samples) > fps_max:
+                    fps_samples.pop(0)
+                avg_fps = sum(fps_samples) / len(fps_samples)
+                # --------------------
 
                 if connected_clients:
                     GameServer.tick_bullets()
@@ -530,6 +553,11 @@ async def main():
                                 lb_socket.send((f"POS:{SERVER_PORT}:{p.id}:{int(p.x)}:{int(p.y)}\n").encode())
                     except Exception:
                         pass
+
+                tick_count += 1
+                if tick_count % (fps_max * 3) == 0:  # every ~3 second
+                    print(f"[SERVER] FPS: {avg_fps:.1f} (target: {fps_max})")
+                    GameServer.send_fps(int(avg_fps))
 
             except Exception:
                 traceback.print_exc()
