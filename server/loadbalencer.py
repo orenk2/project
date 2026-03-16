@@ -4,8 +4,7 @@ import time
 from db.db import (
     add_player, get_player_id, existing_user,
     load_inventory, save_inventory, create_db,
-    save_player_state, get_player_position,
-    load_hp
+    save_player_state, get_player_position
 )
 
 last_resize_time = 0
@@ -106,17 +105,11 @@ def handle_db_request(cmd, conn):
 
             elif op == "save_player_state":
                 player_id = int(sub_parts[1])
-                hp = int(sub_parts[2])
-                x = int(sub_parts[3])
-                y = int(sub_parts[4])
-                items = [int(sub_parts[i]) for i in range(5, 10)]
-                save_player_state(player_id, hp, x, y, items)
+                x = int(sub_parts[2])
+                y = int(sub_parts[3])
+                items = [int(sub_parts[i]) for i in range(4, 9)]
+                save_player_state(player_id, x, y, items)
                 result = "ok"
-
-            elif op == "get_player_hp":
-                player_id = int(sub_parts[1])
-                hp = load_hp(player_id)
-                result = str(hp) if hp is not None else "30"
 
             else:
                 result = "None"
