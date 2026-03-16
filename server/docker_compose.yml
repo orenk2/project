@@ -19,8 +19,8 @@ services:
       - "9001"
     networks:
       - app-network
-    volumes:
-      - db-data:/app/db
+#    volumes:
+#      - db-data:/app/db
 
   main:
     <<: *common
@@ -31,8 +31,8 @@ services:
       - loadbalancer
     environment:
       - LB_HOST=loadbalancer
-    volumes:
-      - db-data:/app/db
+#    volumes:
+#      - db-data:/app/db
 
 #  debug:
 #    image: busybox:unstable-uclibc
@@ -51,9 +51,8 @@ services:
       - loadbalancer
     environment:
       - LB_HOST=loadbalancer
-    volumes:
-      - db-data:/app/db
-
+#    volumes:
+#      - db-data:/app/db
   server3:
     <<: *common
     command: python server3.py
@@ -63,9 +62,8 @@ services:
       - loadbalancer
     environment:
       - LB_HOST=loadbalancer
-    volumes:
-      - db-data:/app/db
-
+#    volumes:
+#      - db-data:/app/db
   server4:
     <<: *common
     command: python server4.py
@@ -75,11 +73,11 @@ services:
       - loadbalancer
     environment:
       - LB_HOST=loadbalancer
-    volumes:
-      - db-data:/app/db
+#    volumes:
+#      - db-data:/app/db
 networks:
   app-network:
     driver: bridge
 
-volumes:
-  db-data:
+#volumes:
+#  db-data:
