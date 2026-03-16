@@ -11,7 +11,7 @@ from db.db import (
 last_resize_time = 0
 RESIZE_COOLDOWN = 5
 connected_servers = {}  # port -> socket
-
+print(socket.gethostbyname(socket.gethostname()))
 # =============================
 # ZONE + MIRROR CONFIG
 # =============================

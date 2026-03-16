@@ -1,5 +1,6 @@
 import asyncio
 import socket
+import os
 import threading
 import traceback
 import time
@@ -192,18 +193,19 @@ def connect_to_load_balancer(my_port):
       lb_db_socket  — synchronous DB channel  (DB: requests / DBREPLY: responses)
     """
     global lb_socket, lb_db_socket
+    LB_HOST = os.environ.get("LB_HOST", "127.0.0.1")
     while True:
         try:
             # ── Control channel ───────────────────────────────────────────────
             ctrl = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            ctrl.connect(("127.0.0.1", 9001))
+            ctrl.connect((LB_HOST, 9001))
             lb_socket = ctrl
             print("[LB] Control channel connected")
             ctrl.send((f"REGISTER:{my_port}\n").encode())
 
             # ── DB channel ────────────────────────────────────────────────────
             db_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            db_sock.connect(("127.0.0.1", 9001))
+            db_sock.connect((LB_HOST, 9001))
             lb_db_socket = db_sock
             db_sock.send((f"REGISTER_DB:{my_port}\n").encode())
             print("[LB] DB channel connected")
