@@ -603,7 +603,7 @@ async def main():
     async def tick_loop():
         fps_samples = []
         last_time = asyncio.get_event_loop().time()
-        fps_max = 80
+        fps_max = 20
         dt = 1 / fps_max
         tick_count = 0
 
