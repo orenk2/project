@@ -216,6 +216,8 @@ class GameClient(QuicConnectionProtocol):
                 line = "".join(msg[1:])
                 self.inbox_chat.append(line)
                 return
+            elif msg[0] == "fps":
+                print(msg)
 
     def _parse_state_packet(self, data: bytes):
         DIR = {1: "up", 2: "left", 3: "down", 4: "right"}
