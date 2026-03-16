@@ -3,7 +3,8 @@ CREATE TABLE IF NOT EXISTS players (
     username TEXT NOT NULL,
     password TEXT NOT NULL,
     x INTEGER NOT NULL,
-    y INTEGER NOT NULL
+    y INTEGER NOT NULL,
+    hp INTEGER NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS inventory (
