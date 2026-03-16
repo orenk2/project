@@ -429,26 +429,16 @@ class GameServer(QuicConnectionProtocol):
             del server_sword_swings[sid]
 
     @staticmethod
-    def handle_monster_attack(mid, mtype, mx, my, dx, dy):
-        angle = math.atan2(dy, dx)
-        angle_deg = math.degrees(angle)
-        if -45 <= angle_deg <= 45:
-            mondir = 4
-        elif 45 < angle_deg <= 135:
-            mondir = 1
-        elif -135 <= angle_deg < -45:
-            mondir = 3
-        else:
-            mondir = 2
+    def handle_monster_attack(mid, mtype, mx, my,angle,mondir):
         if mtype == "far":
             global bullet_id_counter
             bullet_id_counter += 1
-            server_bullets[bullet_id_counter] = (mid, mx, my, angle_deg, 30)
+            server_bullets[bullet_id_counter] = (mid, mx, my, angle, 30)
         else:
             global sword_id_counter
             sword_id_counter += 1
             server_sword_swings[sword_id_counter] = (mid, mondir, 3)
-        return mondir
+        return
 
     @staticmethod
     def update_monsters_pos(dt):
@@ -469,27 +459,24 @@ class GameServer(QuicConnectionProtocol):
                     closest_dy = dy
             dx = closest_dx
             dy = closest_dy
+            angle = math.atan2(dy, dx)
+            angle_deg = math.degrees(angle)
+            if -45 <= angle_deg <= 45:
+                mondir = 4
+            elif 45 < angle_deg <= 135:
+                mondir = 1
+            elif -135 <= angle_deg < -45:
+                mondir = 3
+            else:
+                mondir = 2
             now = time.time()
             if (mtype == "close" and closest_distance <= 40) or (mtype == "far" and closest_distance <= 300):
                 if now - last_attack >= 0.5:
-                    mondir = GameServer.handle_monster_attack(mid, mtype, mx, my, dx, dy)
+                    GameServer.handle_monster_attack(mid, mtype, mx, my,angle_deg,mondir)
                     last_attack = now
-            elif dx == 0 and dy == 0:
-                mondir = 3
-            elif abs(dx) >= abs(dy):
-                if dx > 0:
-                    mondir = 4
-                    mx += speed * dt
-                else:
-                    mondir = 2
-                    mx -= speed * dt
             else:
-                if dy > 0:
-                    mondir = 1
-                    my += speed * dt
-                else:
-                    mondir = 3
-                    my -= speed * dt
+                mx += (speed/2) * math.cos(angle)
+                my += (speed/2) * math.sin(angle)
             monsters[mid] = (round(mx, 2), round(my, 2), mondir, speed, mtype, last_attack)
 
     @staticmethod
