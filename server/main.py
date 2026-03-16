@@ -31,7 +31,7 @@ COOLDOWN_TIMES = {
 }
 
 monsters = {
-    -1: (1850, 2100, 5, 27, "close", 0),
+    -1: (1850, 2100, 5, 27, "close", 0), #id : (x,y,dir,speed,type,last_attack)
     -2: (1550, 2000, 5, 21, "far", 0),
 }
 

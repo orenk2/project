@@ -69,20 +69,20 @@ def to_game_pressed():
     root.destroy()
 
 
-def log_in_submit(self):
+def log_in_submit(sender):
     username = username_box.get()
     password = password_box.get()
-    self.send_login(username, password)
+    sender.send_login(username, password)
 
 
-def sign_up_submit(self):
+def sign_up_submit(sender):
     username = username_box.get()
     password = password_box.get()
     confirm_password = confirm_password_box.get()
-    self.send_signup(username, password, confirm_password)
+    sender.send_signup(username, password, confirm_password)
 
 
-def sign_up_screen(self):
+def sign_up_screen(sender):
     global username_box, password_box, confirm_password_box
     clear_window(root)
     tk.Label(root).grid(row=0, column=0, padx=30, pady=20)
@@ -96,13 +96,13 @@ def sign_up_screen(self):
     password_box.grid(row=4, column=2)
     confirm_password_box = tk.Entry(root)
     confirm_password_box.grid(row=6, column=2)
-    submit_button = tk.Button(root, text="submit", command=lambda: sign_up_submit(self))
+    submit_button = tk.Button(root, text="submit", command=lambda: sign_up_submit(sender))
     submit_button.grid(row=8, column=2, padx=15, pady=15)
-    log_in_button = tk.Button(root, text="to log in", command=lambda: log_in_screen(self))
+    log_in_button = tk.Button(root, text="to log in", command=lambda: log_in_screen(sender))
     log_in_button.grid(row=9, column=2, padx=30, pady=15)
 
 
-def log_in_screen(self):
+def log_in_screen(sender):
     clear_window(root)
     tk.Label(root).grid(row=0, column=0, padx=30, pady=20)
     global username_box, password_box
@@ -110,13 +110,28 @@ def log_in_screen(self):
     tk.Label(root, text="Username:").grid(row=2, column=1, padx=10, pady=10)
     tk.Label(root, text="password:").grid(row=4, column=1, padx=10, pady=10)
     tk.Label(root, text="no account yet?").grid(row=7, column=1, padx=15, pady=15)
-    sign_up_button = tk.Button(root, text="SIGN UP", command=lambda: sign_up_screen(self))
+    sign_up_button = tk.Button(root, text="SIGN UP", command=lambda: sign_up_screen(sender))
     sign_up_button.grid(row=7, column=2, columnspan=2, padx=30, pady=15)
     username_box = tk.Entry(root)
     username_box.grid(row=2, column=2)
     password_box = tk.Entry(root)
     password_box.grid(row=4, column=2)
-    submit_button = tk.Button(root, text="submit", command=lambda: log_in_submit(self))
+    submit_button = tk.Button(root, text="submit", command=lambda: log_in_submit(sender))
+    submit_button.grid(row=6, column=2, padx=15, pady=15)
+
+def ip_submit(sender):
+    server_ip = ip_box.get()
+    print(server_ip)
+    log_in_screen(sender)
+
+def ip_screen(sender):
+    tk.Label(root).grid(row=0, column=0, padx=30, pady=20)
+    global ip_box
+    tk.Label(root, text="WELCOME", font=TITLE_FONT).grid(row=0, column=2, padx=50, pady=20)
+    tk.Label(root, text="servers ip:").grid(row=2, column=1, padx=10, pady=10)
+    ip_box = tk.Entry(root)
+    ip_box.grid(row=4, column=2)
+    submit_button = tk.Button(root, text="submit", command=lambda: ip_submit(sender))
     submit_button.grid(row=6, column=2, padx=15, pady=15)
 
 
@@ -980,9 +995,9 @@ class GameView(arcade.View):
             if symbol in (arcade.key.LEFT, arcade.key.A):
                 self.directions["left"] = True
             if symbol in (arcade.key.RIGHT, arcade.key.D):
-                self.directions["right"] = True
+                  self.directions["right"] = True
             if symbol in (arcade.key.UP, arcade.key.W):
-                self.directions["up"] = True
+                  self.directions["up"] = True
             if symbol in (arcade.key.DOWN, arcade.key.S):
                 self.directions["down"] = True
             if symbol == arcade.key.X:
@@ -1049,6 +1064,7 @@ class GameView(arcade.View):
             self.directions["down"] = False
         if symbol == arcade.key.X:
             self.auto_move = False
+            self.directions = {"left": False, "right": False, "up": False, "down": False}
 
     def anim_from_dir(self, direction):
         if direction == "left":
@@ -1255,7 +1271,10 @@ class GameView(arcade.View):
             self.guy_sprite.change_x = (self.directions['right'] - self.directions['left']) * self.guy_speed
             self.guy_sprite.change_y = (self.directions['up'] - self.directions['down']) * self.guy_speed
         else:
-            print("wasd")
+            (dx,dy) = self.handle_automove()
+            self.guy_sprite.change_x = dx * self.guy_speed
+            self.guy_sprite.change_y = dy * self.guy_speed
+
         self.collision_ig.update()
         self.guy_x, self.guy_y = self.guy_sprite.position
         self._load_visible_chunks()
@@ -1366,6 +1385,69 @@ class GameView(arcade.View):
             return True
         return False
 
+    def will_collide(self, dx, dy):
+        old_x = self.guy_sprite.center_x
+        old_y = self.guy_sprite.center_y
+
+        self.guy_sprite.center_x += dx
+        self.guy_sprite.center_y += dy
+
+        collided = bool(arcade.check_for_collision_with_list(self.guy_sprite, self.sprite_list_obstacles))
+
+        self.guy_sprite.center_x = old_x
+        self.guy_sprite.center_y = old_y
+
+        return collided
+
+    def handle_automove(self):
+        self.directions = {"left": False, "right": False, "up": False, "down": False}
+        if not self.monsters_pos:
+            return 0, 0
+        closest_distance = None
+        closest_dx = 0
+        closest_dy = 0
+        for mid, (mx, my, mondir, mtype) in self.monsters_pos.items():
+            dx = self.guy_x - mx
+            dy = self.guy_y - my
+            distance = math.hypot(dx, dy)
+
+            if closest_distance is None or distance < closest_distance:
+                closest_distance = distance
+                closest_dx = dx
+                closest_dy = dy
+
+        if closest_distance is None:
+            return 0, 0
+
+        angle = math.atan2(closest_dy, closest_dx)
+        angle_deg = math.degrees(angle)
+
+        if -45 <= angle_deg <= 45:
+            self.directions["right"] = True
+        elif 45 < angle_deg <= 135:
+            self.directions["up"] = True
+        elif -135 <= angle_deg < -45:
+            self.directions["down"] = True
+        else:
+            self.directions["left"] = True
+
+        dx = math.cos(angle)
+        dy = math.sin(angle)
+
+        step_x = dx * self.guy_speed
+        step_y = dy * self.guy_speed
+
+        if not self.will_collide(step_x, step_y):
+            return dx, dy
+        elif not self.will_collide(0, abs(step_y) * self.guy_speed):
+            return 0, abs(dy)
+        elif not self.will_collide(abs(step_x) * self.guy_speed, 0):
+            return abs(dx), 0
+        elif not self.will_collide(-abs(step_x) * self.guy_speed, 0):
+            return -abs(dx), 0
+        else:
+            return 0, -abs(dy)
+
 
 async def main():
     config = QuicConfiguration(is_client=True)
@@ -1381,7 +1463,7 @@ async def main():
         root.protocol("WM_DELETE_WINDOW", on_close)
         root.geometry("800x600")
         root.resizable(False, False)
-        log_in_screen(protocol)
+        ip_screen(protocol)
 
         try:
             while root.winfo_exists():
