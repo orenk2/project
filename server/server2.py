@@ -10,10 +10,11 @@ from aioquic.asyncio.protocol import QuicConnectionProtocol
 from aioquic.quic.configuration import QuicConfiguration
 from aioquic.quic.events import StreamDataReceived
 from aioquic.quic.events import ConnectionTerminated
-from db.db import create_db, add_player, get_player_id, existing_user, load_inventory
 
 # ── Load Balancer ─────────────────────────────────────────────────────────────
-lb_socket = None
+lb_socket = None       # async control channel (AUTHORITY / MIRROR / DROP / POS / TICK)
+lb_db_socket = None    # synchronous DB channel  (DB: requests / DBREPLY: responses)
+lb_db_lock = threading.Lock()   # one DB call at a time on this connection
 SERVER_PORT = 9998
 # ──────────────────────────────────────────────────────────────────────────────
 
@@ -29,11 +30,92 @@ COOLDOWN_TIMES = {
     "shield": 12.0
 }
 
-# Monsters with weapon types
 monsters = {
-    -1: (1850, 2100, 5, 225, "close", 0),  # mid: (x, y, dir, speed, type, last_attack)
+    -1: (1850, 2100, 5, 225, "close", 0),
     -2: (1550, 2000, 5, 120, "far", 0),
 }
+
+
+# ── Remote DB helpers ─────────────────────────────────────────────────────────
+
+def db_query(cmd: str) -> str:
+    """
+    Send a DB command to the load balancer and return the raw reply string.
+    Uses a dedicated socket so it never races with the control-message loop.
+
+    cmd examples:
+        "get_player_id:alice:secret"
+        "existing_user:alice"
+        "add_player:alice:secret"
+        "load_inventory:42"
+        "save_inventory:42:0:1:0:0:3"
+    """
+    global lb_db_socket
+    with lb_db_lock:
+        try:
+            lb_db_socket.send(f"DB:{cmd}\n".encode())
+            # Read until we get a full DBREPLY line
+            buf = ""
+            while "\n" not in buf:
+                chunk = lb_db_socket.recv(1024).decode()
+                if not chunk:
+                    raise ConnectionError("DB socket closed")
+                buf += chunk
+            line = buf.split("\n", 1)[0].strip()
+            # line is "DBREPLY:<value>"
+            return line.split(":", 1)[1] if ":" in line else "None"
+        except Exception as e:
+            print(f"[DB QUERY ERROR] {e}")
+            return "None"
+
+
+def remote_get_player_id(username: str, password: str):
+    """Returns player_id (int) or None."""
+    r = db_query(f"get_player_id:{username}:{password}")
+    return int(r) if r != "None" else None
+
+
+def remote_existing_user(username: str):
+    """Returns True if the username already exists."""
+    r = db_query(f"existing_user:{username}")
+    return r != "None"
+
+
+def remote_add_player(username: str, password: str) -> int:
+    """Creates a new player and returns the new player_id."""
+    r = db_query(f"add_player:{username}:{password}")
+    return int(r)
+
+
+def remote_load_inventory(player_id: int) -> list:
+    """Returns a list of 5 ints."""
+    r = db_query(f"load_inventory:{player_id}")
+    if r == "None":
+        return [0, 0, 0, 0, 0]
+    return [int(x) for x in r.split("|")]
+
+
+def remote_save_inventory(player_id: int, items: list):
+    """Saves the player's 5-slot inventory."""
+    slots = ":".join(str(i) for i in items)
+    db_query(f"save_inventory:{player_id}:{slots}")
+
+
+def remote_save_player_state(player_id, x, y, items):
+    slots = ":".join(str(i) for i in items)
+    db_query(f"save_player_state:{player_id}:{x}:{y}:{slots}")
+
+
+def remote_load_player_state(player_id):
+    cords = db_query(f"get_player_position:{player_id}")
+    if cords == "None":
+        x, y = 1700, 2100
+    else:
+        x, y = int(cords.split("|")[0]), int(cords.split("|")[1])
+    r = db_query(f"load_inventory:{player_id}")
+    return (x, y), [int(z) for z in r.split("|")]
+
+# ──────────────────────────────────────────────────────────────────────────────
 
 
 class Players:
@@ -72,7 +154,7 @@ class Player:
         self.skill_cooldowns = {"speed_boost": 0, "life_boost": 0, "shield": 0}
         self.speed_boost_end = 0
         self.last_move_time = time.time()
-        self.login_time = 0  # Track when player logged in for anti-cheat grace period
+        self.login_time = 0
 
     def add_item(self, item):
         for i in range(5):
@@ -91,7 +173,7 @@ class Player:
         if 0 <= slt_num < 5 and 0 <= new_slt < 5:
             if self.inventory[slt_num] == 0 and self.inventory[new_slt] == 0:
                 return False
-            self.inventory[slt_num], self.inventory[new_slt] = self.inventory[new_slt], self.inventory[slt_num]
+            self.inventory[slt_num], self.inventory[new_slt] = self.inventory[new_slt], self.inventory[new_slt]
             return True
         return False
 
@@ -119,6 +201,9 @@ class GameServer(QuicConnectionProtocol):
             if isinstance(event, ConnectionTerminated):
                 p = players.get(self)
                 if p:
+                    # Save inventory on disconnect
+                    if p.id is not None:
+                        remote_save_player_state(p.id,p.x, p.y, p.inventory)
                     to_remove_b = [bid for bid, bdata in server_bullets.items() if bdata[0] == p.id]
                     for bid in to_remove_b:
                         del server_bullets[bid]
@@ -152,22 +237,19 @@ class GameServer(QuicConnectionProtocol):
                     username = parts[0].decode()
                     password = parts[1].decode()
                     got_in = True
-                    new_id = get_player_id(username, password)
+                    new_id = remote_get_player_id(username, password)  # ← LB DB
                     if new_id is None:
                         got_in = False
                         new_id = 0
-                    else:
-                        new_id = new_id[0]
                     if got_in and players.id_exists(new_id):
                         got_in = False
                     if got_in:
                         p = players.get(self)
                         p.id = new_id
                         p.last_move_time = time.time()
-                        p.login_time = time.time()  # Set login time for anti-cheat grace period
-                        p.x, p.y = 1700, 2100
+                        p.login_time = time.time()
+                        (p.x, p.y), p.inventory = remote_load_player_state(new_id)
                         p.username = username
-                        p.inventory = load_inventory(new_id)
                         print(f"[LOGIN] Player {new_id} ({username}) logged in")
                     msg = f"login {got_in} {new_id}".encode()
                     self._quic.send_stream_data(event.stream_id, msg, end_stream=False)
@@ -182,13 +264,13 @@ class GameServer(QuicConnectionProtocol):
                     password = parts[1].decode()
                     confirm_password = parts[2].decode()
                     confirmed = True
-                    if existing_user(username) or password != confirm_password or password == '' or username == '':
+                    if remote_existing_user(username) or password != confirm_password or password == '' or username == '':  # ← LB DB
                         confirmed = False
                     msg = f"signup {confirmed}".encode()
                     self._quic.send_stream_data(event.stream_id, msg, end_stream=False)
                     self.transmit()
                     if confirmed:
-                        player_new_id = add_player(username, password)
+                        player_new_id = remote_add_player(username, password)  # ← LB DB
                         print(f"[SIGNUP] New player: {player_new_id}")
 
                 elif data.startswith(b"skill "):
@@ -207,21 +289,19 @@ class GameServer(QuicConnectionProtocol):
                     elif skill_name == "life_boost":
                         p.hp = min(100, p.hp + 20)
                     elif skill_name == "shield":
-                        pass  # Client handles visual
+                        pass
 
                 elif data.startswith(b"move "):
                     payload = data[5:]
-                    if len(payload) != 10:  # Changed from 6 to 10 bytes (IIBB)
+                    if len(payload) != 10:
                         return
-                    x, y, direction, equipped = struct.unpack("!IIBB", payload)  # Changed from hhBB
+                    x, y, direction, equipped = struct.unpack("!IIBB", payload)
                     p = players.get(self)
                     if not p or p.id is None:
-                        # Reject moves from players who haven't logged in yet
                         return
 
                     current_time = time.time()
 
-                    # Skip anti-cheat for 1 second after login (zone migration grace period)
                     time_since_login = current_time - p.login_time
                     if time_since_login < 1.0:
                         p.x, p.y, p.direction, p.equipped = x, y, direction, equipped
@@ -231,7 +311,6 @@ class GameServer(QuicConnectionProtocol):
                     dt = current_time - p.last_move_time
                     p.last_move_time = current_time
 
-                    # Dynamic speed limit based on dt
                     max_pixels_per_second = 1300 if current_time < p.speed_boost_end else 850
                     dynamic_limit = (max_pixels_per_second * dt) + 20
 
@@ -291,6 +370,13 @@ class GameServer(QuicConnectionProtocol):
             player.remove_item(slot1)
         elif action == 3:
             player.replace_item(slot1, slot2_or_item)
+        # Persist inventory change to LB/DB
+        if player.id is not None:
+            threading.Thread(
+                target=remote_save_inventory,
+                args=(player.id, player.inventory),
+                daemon=True
+            ).start()
 
     def broadcast_chat(self, chat):
         data = f"chat {chat}".encode()
@@ -313,7 +399,7 @@ class GameServer(QuicConnectionProtocol):
                     y -= speed
                 elif direction == 4:
                     x += speed
-            else:  # Monster bullet
+            else:
                 angle = math.radians(direction)
                 x += speed * math.cos(angle)
                 y += speed * math.sin(angle)
@@ -403,25 +489,21 @@ class GameServer(QuicConnectionProtocol):
 
     @staticmethod
     def build_state_packet() -> bytes:
-        # Players with HP - using unsigned ints for coordinates
         player_list = [p for p in players.all() if p.id is not None]
         player_data = struct.pack("!H", len(player_list))
         for p in player_list:
-            player_data += struct.pack("!IIIBBh", p.id, p.x, p.y, p.direction, p.equipped, p.hp)  # Changed hhBB to IIBB
+            player_data += struct.pack("!IIIBBh", p.id, p.x, p.y, p.direction, p.equipped, p.hp)
 
-        # Bullets - using unsigned ints for coordinates
         bullet_list = list(server_bullets.items())
         bullet_data = struct.pack("!H", len(bullet_list))
         for bid, (id, x, y, direction, _) in bullet_list:
-            bullet_data += struct.pack("!IiIIf", bid, id, round(x), round(y), direction)  # Changed from Iihhf
+            bullet_data += struct.pack("!IiIIf", bid, id, round(x), round(y), direction)
 
-        # Sword swings
         sword_list = list(server_sword_swings.items())
         sword_data = struct.pack("!H", len(sword_list))
         for sid, (id, direction, _) in sword_list:
             sword_data += struct.pack("!IiB", sid, id, direction)
 
-        # Monsters with type
         monster_list = list(monsters.items())
         monster_data = struct.pack("!H", len(monster_list))
         for mid, (x, y, direction, _, mtype, _) in monster_list:
@@ -472,17 +554,32 @@ async def main():
 
 
 def connect_to_load_balancer(my_port):
-    global lb_socket
+    """
+    Opens TWO connections to the LB:
+      lb_socket     — async control channel (REGISTER / POS / TICK / AUTHORITY / MIRROR / DROP)
+      lb_db_socket  — synchronous DB channel  (DB: requests / DBREPLY: responses)
+    """
+    global lb_socket, lb_db_socket
     while True:
         try:
-            lb_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            lb_socket.connect(("127.0.0.1", 9001))
-            print("[LB] Connected to Load Balancer")
-            lb_socket.send((f"REGISTER:{my_port}\n").encode())
+            # ── Control channel ───────────────────────────────────────────────
+            ctrl = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            ctrl.connect(("127.0.0.1", 9001))
+            lb_socket = ctrl
+            print("[LB] Control channel connected")
+            ctrl.send((f"REGISTER:{my_port}\n").encode())
+
+            # ── DB channel ────────────────────────────────────────────────────
+            db_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            db_sock.connect(("127.0.0.1", 9001))
+            lb_db_socket = db_sock
+            db_sock.send((f"REGISTER_DB:{my_port}\n").encode())
+            print("[LB] DB channel connected")
+            # ─────────────────────────────────────────────────────────────────
 
             buffer = ""
             while True:
-                data = lb_socket.recv(1024)
+                data = ctrl.recv(1024)
                 if not data:
                     break
                 buffer += data.decode()
@@ -527,12 +624,16 @@ def connect_to_load_balancer(my_port):
 
         except Exception as e:
             print("[LB] Lost connection, retrying...", e)
+            lb_socket = None
+            lb_db_socket = None
             time.sleep(3)
 
 
 if __name__ == "__main__":
     threading.Thread(target=connect_to_load_balancer, args=(SERVER_PORT,), daemon=True).start()
-    create_db()
+    # Wait until the DB channel is ready before accepting game traffic
+    while lb_db_socket is None:
+        time.sleep(0.1)
     try:
         asyncio.run(main())
     except (KeyboardInterrupt, asyncio.CancelledError):
