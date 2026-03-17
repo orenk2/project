@@ -119,19 +119,22 @@ def log_in_screen(sender):
     submit_button = tk.Button(root, text="submit", command=lambda: log_in_submit(sender))
     submit_button.grid(row=6, column=2, padx=15, pady=15)
 
-def ip_submit(sender):
+def ip_submit(ip_box):
+    global server_ip
     server_ip = ip_box.get()
-    print(server_ip)
-    log_in_screen(sender)
+    if not server_ip:
+        pass
+    else:
+        root.quit()
+        root.destroy()
 
-def ip_screen(sender):
+def ip_screen():
     tk.Label(root).grid(row=0, column=0, padx=30, pady=20)
-    global ip_box
     tk.Label(root, text="WELCOME", font=TITLE_FONT).grid(row=0, column=2, padx=50, pady=20)
-    tk.Label(root, text="servers ip:").grid(row=2, column=1, padx=10, pady=10)
+    tk.Label(root, text="servers ip:").grid(row=4, column=1, padx=10, pady=10)
     ip_box = tk.Entry(root)
     ip_box.grid(row=4, column=2)
-    submit_button = tk.Button(root, text="submit", command=lambda: ip_submit(sender))
+    submit_button = tk.Button(root, text="submit", command=lambda: ip_submit(ip_box))
     submit_button.grid(row=6, column=2, padx=15, pady=15)
 
 
@@ -1431,6 +1434,7 @@ class GameView(arcade.View):
 
         step_x = dx * self.guy_speed
         step_y = dy * self.guy_speed
+        stuck_step = 200
 
         if not self.will_collide(step_x, step_y):
             if abs(dx) >= abs(dy):
@@ -1439,11 +1443,11 @@ class GameView(arcade.View):
                 self.directions["up" if dy > 0 else "down"] = True
             return dx, dy
 
-        if not self.will_collide(0, self.guy_speed):
+        if not self.will_collide(0, stuck_step):
             self.directions["up"] = True
             return 0, 1
 
-        if not self.will_collide(self.guy_speed, 0):
+        if not self.will_collide(stuck_step, 0):
             self.directions["right"] = True
             return 1, 0
 
@@ -1463,16 +1467,30 @@ async def main():
     config.verify_mode = False
     config.idle_timeout = 3600.0
 
-    connection_manager = connect("127.0.0.1", 9999, configuration=config, create_protocol=GameClient)
+    global root
+    root = tk.Tk()
+    root.protocol("WM_DELETE_WINDOW", on_close)
+    root.geometry("800x600")
+    root.resizable(False, False)
+    ip_screen()
+
+    try:
+        while root.winfo_exists():
+            root.update_idletasks()
+            root.update()
+            await asyncio.sleep(0.016)
+    except tk.TclError:
+        pass
+
+    connection_manager = connect(server_ip, 9999, configuration=config, create_protocol=GameClient)
     async with connection_manager as protocol:
         protocol.connection_manager = connection_manager
 
-        global root
         root = tk.Tk()
         root.protocol("WM_DELETE_WINDOW", on_close)
         root.geometry("800x600")
         root.resizable(False, False)
-        ip_screen(protocol)
+        log_in_screen(protocol)
 
         try:
             while root.winfo_exists():
