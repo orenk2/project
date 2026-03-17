@@ -80,20 +80,20 @@ def to_game_pressed():
     root.destroy()
 
 
-def log_in_submit(self):
+def log_in_submit(sender):
     username = username_box.get()
     password = password_box.get()
-    self.send_login(username, password)
+    sender.send_login(username, password)
 
 
-def sign_up_submit(self):
+def sign_up_submit(sender):
     username = username_box.get()
     password = password_box.get()
     confirm_password = confirm_password_box.get()
-    self.send_signup(username, password, confirm_password)
+    sender.send_signup(username, password, confirm_password)
 
 
-def sign_up_screen(self):
+def sign_up_screen(sender):
     global username_box, password_box, confirm_password_box
     clear_window(root)
     tk.Label(root).grid(row=0, column=0, padx=30, pady=20)
@@ -107,13 +107,13 @@ def sign_up_screen(self):
     password_box.grid(row=4, column=2)
     confirm_password_box = tk.Entry(root)
     confirm_password_box.grid(row=6, column=2)
-    submit_button = tk.Button(root, text="submit", command=lambda: sign_up_submit(self))
+    submit_button = tk.Button(root, text="submit", command=lambda: sign_up_submit(sender))
     submit_button.grid(row=8, column=2, padx=15, pady=15)
-    log_in_button = tk.Button(root, text="to log in", command=lambda: log_in_screen(self))
+    log_in_button = tk.Button(root, text="to log in", command=lambda: log_in_screen(sender))
     log_in_button.grid(row=9, column=2, padx=30, pady=15)
 
 
-def log_in_screen(self):
+def log_in_screen(sender):
     clear_window(root)
     tk.Label(root).grid(row=0, column=0, padx=30, pady=20)
     global username_box, password_box
@@ -121,13 +121,31 @@ def log_in_screen(self):
     tk.Label(root, text="Username:").grid(row=2, column=1, padx=10, pady=10)
     tk.Label(root, text="password:").grid(row=4, column=1, padx=10, pady=10)
     tk.Label(root, text="no account yet?").grid(row=7, column=1, padx=15, pady=15)
-    sign_up_button = tk.Button(root, text="SIGN UP", command=lambda: sign_up_screen(self))
+    sign_up_button = tk.Button(root, text="SIGN UP", command=lambda: sign_up_screen(sender))
     sign_up_button.grid(row=7, column=2, columnspan=2, padx=30, pady=15)
     username_box = tk.Entry(root)
     username_box.grid(row=2, column=2)
     password_box = tk.Entry(root)
     password_box.grid(row=4, column=2)
-    submit_button = tk.Button(root, text="submit", command=lambda: log_in_submit(self))
+    submit_button = tk.Button(root, text="submit", command=lambda: log_in_submit(sender))
+    submit_button.grid(row=6, column=2, padx=15, pady=15)
+
+def ip_submit(ip_box):
+    global server_ip
+    server_ip = ip_box.get()
+    if not server_ip:
+        pass
+    else:
+        root.quit()
+        root.destroy()
+
+def ip_screen():
+    tk.Label(root).grid(row=0, column=0, padx=30, pady=20)
+    tk.Label(root, text="WELCOME", font=TITLE_FONT).grid(row=0, column=2, padx=50, pady=20)
+    tk.Label(root, text="servers ip:").grid(row=4, column=1, padx=10, pady=10)
+    ip_box = tk.Entry(root)
+    ip_box.grid(row=4, column=2)
+    submit_button = tk.Button(root, text="submit", command=lambda: ip_submit(ip_box))
     submit_button.grid(row=6, column=2, padx=15, pady=15)
 
 
@@ -257,7 +275,7 @@ class GameClient(QuicConnectionProtocol):
         offset += 2
         new_bullets = {}
         for _ in range(bullet_count):
-            bid, pid, x, y, direction = struct.unpack_from("!IiIIf", data, offset)
+            bid, pid, x, y, direction = struct.unpack_from("!iiiif", data, offset)
             offset += 20
             new_bullets[bid] = (pid, x, y, direction)
         self.server_bullets = new_bullets
@@ -266,8 +284,8 @@ class GameClient(QuicConnectionProtocol):
         offset += 2
         new_swords = {}
         for _ in range(sword_count):
-            sid, pid, direction = struct.unpack_from("!IiB", data, offset)
-            offset += 9
+            sid, pid, direction = struct.unpack_from("!iii", data, offset)
+            offset += 12
             new_swords[pid] = DIR.get(direction, "down")
         self.server_sword_swings = new_swords
 
@@ -534,6 +552,7 @@ class GameView(arcade.View):
         self.send_chat_msg = False
         self.guy_speed = 5
         self.directions = {"left": False, "right": False, "up": False, "down": False}
+        self.auto_move = False
 
         sheet1 = arcade.load_spritesheet("graphics/guysheet1.png")
         texture_list = sheet1.get_texture_grid(size=(128, 128), columns=4, count=16)
@@ -1036,24 +1055,30 @@ class GameView(arcade.View):
                     self.send_chat_msg = True
                 self.chat_input = ""
                 return
+        else:
+            if symbol in (arcade.key.LEFT, arcade.key.A):
+                self.directions["left"] = True
+            if symbol in (arcade.key.RIGHT, arcade.key.D):
+                  self.directions["right"] = True
+            if symbol in (arcade.key.UP, arcade.key.W):
+                  self.directions["up"] = True
+            if symbol in (arcade.key.DOWN, arcade.key.S):
+                self.directions["down"] = True
+            if symbol == arcade.key.X:
+                if not self.auto_move:
+                    self.auto_move = True
+                else:
+                    self.auto_move = False
+                    self.directions = {"left": False, "right": False, "up": False, "down": False}
 
-        if symbol in (arcade.key.LEFT, arcade.key.A):
-            self.directions["left"] = True
-        if symbol in (arcade.key.RIGHT, arcade.key.D):
-            self.directions["right"] = True
-        if symbol in (arcade.key.UP, arcade.key.W):
-            self.directions["up"] = True
-        if symbol in (arcade.key.DOWN, arcade.key.S):
-            self.directions["down"] = True
-
-        if symbol == arcade.key.C:
-            if self.active_panel == "chat":
-                self.active_panel = None
-                self.typing_chat = False
-            else:
-                self.active_panel = "chat"
-                self.typing_chat = True
-            return
+            if symbol == arcade.key.C:
+                if self.active_panel == "chat":
+                    self.active_panel = None
+                    self.typing_chat = False
+                else:
+                    self.active_panel = "chat"
+                    self.typing_chat = True
+                return
 
         if symbol == arcade.key.KEY_1:
             if self.cooldowns["life_boost"] <= 0:
@@ -1326,8 +1351,14 @@ class GameView(arcade.View):
         self.monsters_list.update_animation(delta_time)
         self._sync_monster_weapons(delta_time)
 
-        self.guy_sprite.change_x = (self.directions['right'] - self.directions['left']) * self.guy_speed
-        self.guy_sprite.change_y = (self.directions['up'] - self.directions['down']) * self.guy_speed
+        if not self.auto_move:
+            self.guy_sprite.change_x = (self.directions['right'] - self.directions['left']) * self.guy_speed
+            self.guy_sprite.change_y = (self.directions['up'] - self.directions['down']) * self.guy_speed
+        else:
+            (dx,dy) = self.handle_automove()
+            self.guy_sprite.change_x = dx * self.guy_speed
+            self.guy_sprite.change_y = dy * self.guy_speed
+
         self.collision_ig.update()
         self.guy_x, self.guy_y = self.guy_sprite.position
         self._load_visible_chunks()
@@ -1438,17 +1469,101 @@ class GameView(arcade.View):
             return True
         return False
 
+    def will_collide(self, dx, dy):
+        old_x = self.guy_sprite.center_x
+        old_y = self.guy_sprite.center_y
+
+        self.guy_sprite.center_x += dx
+        self.guy_sprite.center_y += dy
+
+        collided = bool(arcade.check_for_collision_with_list(self.guy_sprite, self.sprite_list_obstacles))
+
+        self.guy_sprite.center_x = old_x
+        self.guy_sprite.center_y = old_y
+
+        return collided
+
+    def handle_automove(self):
+        self.directions = {"left": False, "right": False, "up": False, "down": False}
+
+        if not self.monsters_pos:
+            return 0, 0
+
+        closest_distance = None
+        closest_dx = 0
+        closest_dy = 0
+
+        for mid, (mx, my, mondir, mtype) in self.monsters_pos.items():
+            dx = self.guy_x - mx
+            dy = self.guy_y - my
+            distance = math.hypot(dx, dy)
+
+            if closest_distance is None or distance < closest_distance:
+                closest_distance = distance
+                closest_dx = dx
+                closest_dy = dy
+
+        if closest_distance is None:
+            return 0, 0
+
+        angle = math.atan2(closest_dy, closest_dx)
+        dx = math.cos(angle)
+        dy = math.sin(angle)
+
+        step_x = dx * self.guy_speed
+        step_y = dy * self.guy_speed
+        stuck_step = 200
+
+        if not self.will_collide(step_x, step_y):
+            if abs(dx) >= abs(dy):
+                self.directions["right" if dx > 0 else "left"] = True
+            else:
+                self.directions["up" if dy > 0 else "down"] = True
+            return dx, dy
+
+        if not self.will_collide(0, stuck_step):
+            self.directions["up"] = True
+            return 0, 1
+
+        if not self.will_collide(stuck_step, 0):
+            self.directions["right"] = True
+            return 1, 0
+
+        if not self.will_collide(-self.guy_speed, 0):
+            self.directions["left"] = True
+            return -1, 0
+
+        if not self.will_collide(0, -self.guy_speed):
+            self.directions["down"] = True
+            return 0, -1
+
+        return 0, 0
+
 
 async def main():
     config = QuicConfiguration(is_client=True)
     config.verify_mode = False
     config.idle_timeout = 3600.0
 
-    connection_manager = connect("127.0.0.1", 9999, configuration=config, create_protocol=GameClient)
+    global root
+    root = tk.Tk()
+    root.protocol("WM_DELETE_WINDOW", on_close)
+    root.geometry("800x600")
+    root.resizable(False, False)
+    ip_screen()
+
+    try:
+        while root.winfo_exists():
+            root.update_idletasks()
+            root.update()
+            await asyncio.sleep(0.016)
+    except tk.TclError:
+        pass
+
+    connection_manager = connect(server_ip, 9999, configuration=config, create_protocol=GameClient)
     async with connection_manager as protocol:
         protocol.connection_manager = connection_manager
 
-        global root
         root = tk.Tk()
         root.protocol("WM_DELETE_WINDOW", on_close)
         root.geometry("800x600")
