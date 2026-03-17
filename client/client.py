@@ -39,6 +39,17 @@ from tmx_parser import ClientTMXParser
 TITLE_FONT = ("Arial", 24, "bold")
 player_id: int
 
+ITEM_NAMES = {1: "sword", 2: "shield", 3: "potion", 4: "bow", 5: "arrow", 6: "helmet"}
+ITEM_COLORS = {
+    1: (180, 180, 200),
+    2: (50, 100, 200),
+    3: (200, 50, 50),
+    4: (139, 90, 43),
+    5: (220, 220, 50),
+    6: (218, 165, 32),
+}
+PICKUP_RANGE = 100
+
 inventory = {0: 0, 1: 0, 2: 0, 3: 0, 4: 0}
 
 def play_gun_sound():
@@ -137,6 +148,7 @@ class GameClient(QuicConnectionProtocol):
         self.player_id = None
         self.inbox_chat = []
         self.connection_manager = None
+        self.dropped_items = {}  # item_id -> (x, y, item_type)
 
     def quic_event_received(self, event):
         if isinstance(event, StreamDataReceived):
@@ -213,6 +225,12 @@ class GameClient(QuicConnectionProtocol):
                     to_login.grid(row=2, column=1)
                 return
 
+            elif msg[0] == "item_picked":
+                slot = int(msg[1])
+                itype = int(msg[2])
+                inventory[slot] = itype
+                return
+
             elif msg[0] == "chat":
                 line = "".join(msg[1:])
                 self.inbox_chat.append(line)
@@ -261,6 +279,16 @@ class GameClient(QuicConnectionProtocol):
             offset += 14
             new_monsters[mid] = (x, y, DIR.get(direction, "down"), mtype)
         self.monsters_pos = new_monsters
+
+        if offset < len(data):
+            item_count = struct.unpack_from("!H", data, offset)[0]
+            offset += 2
+            new_dropped = {}
+            for _ in range(item_count):
+                iid, ix, iy, itype = struct.unpack_from("!IiiH", data, offset)
+                offset += 14
+                new_dropped[iid] = (ix, iy, itype)
+            self.dropped_items = new_dropped
 
     async def add_mirror(self, port):
         config = QuicConfiguration(is_client=True)
@@ -394,6 +422,21 @@ class GameClient(QuicConnectionProtocol):
     def get_monsters(self):
         return self.monsters_pos
 
+    def get_dropped_items(self):
+        return self.dropped_items
+
+    def send_drop(self, slot):
+        stream_id = self._quic.get_next_available_stream_id()
+        packed = struct.pack("!B", slot)
+        self._quic.send_stream_data(stream_id, b"drop " + packed, end_stream=True)
+        self.transmit()
+
+    def send_pickup(self, item_id):
+        stream_id = self._quic.get_next_available_stream_id()
+        packed = struct.pack("!I", item_id)
+        self._quic.send_stream_data(stream_id, b"pickup " + packed, end_stream=True)
+        self.transmit()
+
 
 class GameView(arcade.View):
     ITEM_IDS = {"sword": 1, "shield": 2, "potion": 3, "bow": 4, "arrow": 5, "helmet": 6}
@@ -486,6 +529,7 @@ class GameView(arcade.View):
         self.monster_sprites = {}
         self.monsters_pos = {}
 
+        self.dropped_items = {}
         self.chat = ""
         self.send_chat_msg = False
         self.guy_speed = 5
@@ -656,6 +700,12 @@ class GameView(arcade.View):
         self.sprite_list_ground.draw()
         self.sprite_list_obstacles.draw()
 
+        ITEM_TEXTURES = {1: self.sword_textures["down"]}
+        for iid, (ix, iy, itype) in self.dropped_items.items():
+            tex = ITEM_TEXTURES.get(itype)
+            if tex:
+                arcade.draw_texture_rect(tex, arcade.XYWH(ix, iy, 60, 60))
+
         self._world_player_hitboxes = []
         for key, (pid, x, y, direction, equipped) in self.other_players_positions.items():
             if pid == player_id:
@@ -705,6 +755,13 @@ class GameView(arcade.View):
         hp_t.y = self.window.height - 40
         hp_t.draw()
         self.draw_bottom_buttons()
+        nearby = any(
+            math.hypot(self.guy_x - ix, self.guy_y - iy) <= PICKUP_RANGE
+            for ix, iy, _ in self.dropped_items.values()
+        )
+        if nearby:
+            arcade.draw_text("E: pick up", self.window.width / 2, self.window.height - 70,
+                             arcade.color.YELLOW, 16, anchor_x="center")
         if self.active_panel == "chat":
             self._draw_chat_panel()
         elif self.active_panel == "inventory":
@@ -1029,6 +1086,25 @@ class GameView(arcade.View):
                 self.gun_equipped = False
             self.protocol.send_coordinates(self.guy_sprite.center_x, self.guy_sprite.center_y, self.last_direction,
                                            "sword" if self.sword_equipped else False)
+        if symbol == arcade.key.Q:
+            if self.selected_inventory_index is not None:
+                item = inventory.get(self.selected_inventory_index, 0)
+                if item != 0:
+                    inventory[self.selected_inventory_index] = 0
+                    self.protocol.send_drop(self.selected_inventory_index)
+                    self.selected_inventory_index = None
+
+        if symbol == arcade.key.E:
+            nearest_id = None
+            nearest_dist = float('inf')
+            for iid, (ix, iy, itype) in self.dropped_items.items():
+                dist = math.hypot(self.guy_x - ix, self.guy_y - iy)
+                if dist <= PICKUP_RANGE and dist < nearest_dist:
+                    nearest_dist = dist
+                    nearest_id = iid
+            if nearest_id is not None:
+                self.protocol.send_pickup(nearest_id)
+
         if symbol == arcade.key.SPACE and self.gun_equipped:
             self.shoot_bullet()
             play_gun_sound()
@@ -1404,6 +1480,7 @@ async def main():
 
             current_protocol = game_view.protocol
             game_view.other_players_positions = current_protocol.get_players()
+            game_view.dropped_items = current_protocol.get_dropped_items()
 
             if current_protocol.inbox_chat:
                 game_view.chat_lines.extend(current_protocol.inbox_chat)
