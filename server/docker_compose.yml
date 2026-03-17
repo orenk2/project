@@ -1,0 +1,83 @@
+version: "3.9"
+
+x-common: &common
+  build:
+    context: .
+    dockerfile: Dockerfile
+  networks:
+    - app-network
+  restart: unless-stopped
+
+services:
+
+  loadbalancer:
+    <<: *common
+    command: python loadbalencer.py
+    ports:
+      - "9001:9001/tcp"
+    expose:
+      - "9001"
+    networks:
+      - app-network
+#    volumes:
+#      - db-data:/app/db
+
+  main:
+    <<: *common
+    command: python main.py
+    ports:
+      - "9999:9999/udp"
+    depends_on:
+      - loadbalancer
+    environment:
+      - LB_HOST=loadbalancer
+#    volumes:
+#      - db-data:/app/db
+
+#  debug:
+#    image: busybox:unstable-uclibc
+#    container_name: debug
+#    command: sleep infinity
+#    networks:
+#      - app-network
+#    restart: unless-stopped
+
+  server2:
+    <<: *common
+    command: python server2.py
+    ports:
+      - "9998:9998/udp"
+    depends_on:
+      - loadbalancer
+    environment:
+      - LB_HOST=loadbalancer
+#    volumes:
+#      - db-data:/app/db
+  server3:
+    <<: *common
+    command: python server3.py
+    ports:
+      - "9997:9997/udp"
+    depends_on:
+      - loadbalancer
+    environment:
+      - LB_HOST=loadbalancer
+#    volumes:
+#      - db-data:/app/db
+  server4:
+    <<: *common
+    command: python server4.py
+    ports:
+      - "9996:9996/udp"
+    depends_on:
+      - loadbalancer
+    environment:
+      - LB_HOST=loadbalancer
+#    volumes:
+#      - db-data:/app/db
+networks:
+  app-network:
+    driver: bridge
+
+#volumes:
+#  db-data:

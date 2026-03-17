@@ -1,5 +1,6 @@
 import asyncio
 import socket
+import os
 import threading
 import traceback
 import time
@@ -101,9 +102,9 @@ def remote_save_inventory(player_id: int, items: list):
     db_query(f"save_inventory:{player_id}:{slots}")
 
 
-def remote_save_player_state(player_id, x, y, items):
+def remote_save_player_state(player_id, hp, x, y, items):
     slots = ":".join(str(i) for i in items)
-    db_query(f"save_player_state:{player_id}:{x}:{y}:{slots}")
+    db_query(f"save_player_state:{player_id}:{hp}:{x}:{y}:{slots}")
 
 
 def remote_load_player_state(player_id):
@@ -112,8 +113,15 @@ def remote_load_player_state(player_id):
         x, y = 1700, 2100
     else:
         x, y = int(cords.split("|")[0]), int(cords.split("|")[1])
+    hp = db_query(f"get_player_hp:{player_id}")
     r = db_query(f"load_inventory:{player_id}")
-    return (x, y), [int(z) for z in r.split("|")]
+    return (hp, x, y), [int(z) for z in r.split("|")]
+
+
+def remote_load_hp(player_id):
+    hp = db_query(f"get_player_position:{player_id}")
+    return int(hp)
+
 
 # ──────────────────────────────────────────────────────────────────────────────
 
@@ -203,7 +211,8 @@ class GameServer(QuicConnectionProtocol):
                 if p:
                     # Save inventory on disconnect
                     if p.id is not None:
-                        remote_save_player_state(p.id,p.x, p.y, p.inventory)
+                        p.hp = 50
+                        remote_save_player_state(p.id, p.hp, p.x, p.y, p.inventory)
                     to_remove_b = [bid for bid, bdata in server_bullets.items() if bdata[0] == p.id]
                     for bid in to_remove_b:
                         del server_bullets[bid]
@@ -243,15 +252,21 @@ class GameServer(QuicConnectionProtocol):
                         new_id = 0
                     if got_in and players.id_exists(new_id):
                         got_in = False
+                    msg = f"login {got_in} {new_id}".encode()
                     if got_in:
                         p = players.get(self)
                         p.id = new_id
                         p.last_move_time = time.time()
                         p.login_time = time.time()
-                        (p.x, p.y), p.inventory = remote_load_player_state(new_id)
+                        (hp, x, y), inventory = remote_load_player_state(new_id)
+                        p.hp = int(hp)
+                        p.x = x
+                        p.y = y
+                        p.inventory = inventory
                         p.username = username
                         print(f"[LOGIN] Player {new_id} ({username}) logged in")
-                    msg = f"login {got_in} {new_id}".encode()
+                        inv_str = "|".join(str(i) for i in p.inventory)
+                        msg = f"login {got_in} {new_id} {p.hp} {p.x} {p.y} {inv_str}".encode()
                     self._quic.send_stream_data(event.stream_id, msg, end_stream=False)
                     self.transmit()
 
@@ -386,6 +401,15 @@ class GameServer(QuicConnectionProtocol):
             client.transmit()
 
     @staticmethod
+    def send_fps(fps):
+        print("[INFO] Sending FPS")
+        data = f"fps {fps}".encode()
+        for client in connected_clients:
+            client._quic.send_stream_data(client._broadcast_stream_id, data, end_stream=False)
+        for client in connected_clients:
+            client.transmit()
+
+    @staticmethod
     def tick_bullets():
         to_remove = []
         for bid, (id, x, y, direction, ticks) in server_bullets.items():
@@ -492,7 +516,7 @@ class GameServer(QuicConnectionProtocol):
         player_list = [p for p in players.all() if p.id is not None]
         player_data = struct.pack("!H", len(player_list))
         for p in player_list:
-            player_data += struct.pack("!IIIBBh", p.id, p.x, p.y, p.direction, p.equipped, p.hp)
+            player_data += struct.pack("!IIIBB", p.id, p.x, p.y, p.direction, p.equipped)
 
         bullet_list = list(server_bullets.items())
         bullet_data = struct.pack("!H", len(bullet_list))
@@ -515,10 +539,25 @@ class GameServer(QuicConnectionProtocol):
 
 async def main():
     async def tick_loop():
+        fps_samples = []
+        last_time = asyncio.get_event_loop().time()
+        fps_max = 20
+        dt = 1 / fps_max
+        tick_count = 0
+
         while True:
             try:
-                dt = 0.05
                 await asyncio.sleep(dt)
+
+                # --- FPS tracking ---
+                now = asyncio.get_event_loop().time()
+                actual_dt = now - last_time
+                last_time = now
+                fps_samples.append(1.0 / actual_dt if actual_dt > 0 else 0)
+                if len(fps_samples) > fps_max:
+                    fps_samples.pop(0)
+                avg_fps = sum(fps_samples) / len(fps_samples)
+                # --------------------
 
                 if connected_clients:
                     GameServer.tick_bullets()
@@ -539,9 +578,13 @@ async def main():
                     except Exception:
                         pass
 
+                tick_count += 1
+                if tick_count % (fps_max*3) == 0:  # every ~3 second
+                    print(f"[SERVER] FPS: {avg_fps:.1f} (target: {fps_max})")
+                    GameServer.send_fps(int(avg_fps))
+
             except Exception:
                 traceback.print_exc()
-
     print(f"[SERVER] Started on port {SERVER_PORT}")
 
     config = QuicConfiguration(is_client=False)
@@ -560,18 +603,19 @@ def connect_to_load_balancer(my_port):
       lb_db_socket  — synchronous DB channel  (DB: requests / DBREPLY: responses)
     """
     global lb_socket, lb_db_socket
+    LB_HOST = os.environ.get("LB_HOST", "127.0.0.1")
     while True:
         try:
             # ── Control channel ───────────────────────────────────────────────
             ctrl = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            ctrl.connect(("127.0.0.1", 9001))
+            ctrl.connect((LB_HOST, 9001))
             lb_socket = ctrl
             print("[LB] Control channel connected")
             ctrl.send((f"REGISTER:{my_port}\n").encode())
 
             # ── DB channel ────────────────────────────────────────────────────
             db_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            db_sock.connect(("127.0.0.1", 9001))
+            db_sock.connect((LB_HOST, 9001))
             lb_db_socket = db_sock
             db_sock.send((f"REGISTER_DB:{my_port}\n").encode())
             print("[LB] DB channel connected")
