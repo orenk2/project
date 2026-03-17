@@ -25,6 +25,9 @@ bullet_id_counter = 0
 server_sword_swings = {}
 sword_id_counter = 0
 
+dropped_items = {}
+dropped_item_counter = 0
+
 COOLDOWN_TIMES = {
     "speed_boost": 10.0,
     "life_boost": 15.0,
@@ -403,7 +406,7 @@ class GameServer(QuicConnectionProtocol):
                     dt = current_time - p.last_move_time
                     p.last_move_time = current_time
 
-                    max_pixels_per_second = 1300 if current_time < p.speed_boost_end else 850
+                    max_pixels_per_second = 1400 if current_time < p.speed_boost_end else 850
                     dynamic_limit = (max_pixels_per_second * dt) + 20
 
                     old_x, old_y = p.x, p.y
@@ -445,6 +448,52 @@ class GameServer(QuicConnectionProtocol):
 
                 elif data.startswith(b"inv "):
                     self.handle_inventory_message(data[4:])
+
+                elif data.startswith(b"drop "):
+                    payload = data[5:]
+                    if len(payload) != 1:
+                        return
+                    slot = struct.unpack("!B", payload)[0]
+                    p = players.get(self)
+                    if not p or p.id is None:
+                        return
+                    if 0 <= slot < 5 and p.inventory[slot] != 0:
+                        itype = p.inventory[slot]
+                        p.inventory[slot] = 0
+                        global dropped_item_counter
+                        dropped_item_counter += 1
+                        dropped_items[dropped_item_counter] = (p.x, p.y, itype)
+                        threading.Thread(
+                            target=remote_save_inventory,
+                            args=(p.id, p.inventory),
+                            daemon=True
+                        ).start()
+
+                elif data.startswith(b"pickup "):
+                    payload = data[7:]
+                    if len(payload) != 4:
+                        return
+                    item_id = struct.unpack("!I", payload)[0]
+                    p = players.get(self)
+                    if not p or p.id is None:
+                        return
+                    if item_id in dropped_items:
+                        ix, iy, itype = dropped_items[item_id]
+                        dist = math.hypot(p.x - ix, p.y - iy)
+                        if dist <= 100:
+                            slot = p.add_item(itype)
+                            if slot is not False:
+                                del dropped_items[item_id]
+                                reply = f"item_picked {slot} {itype}".encode()
+                                sid = self._quic.get_next_available_stream_id()
+                                self._quic.send_stream_data(sid, reply, end_stream=True)
+                                self.transmit()
+                                threading.Thread(
+                                    target=remote_save_inventory,
+                                    args=(p.id, p.inventory),
+                                    daemon=True
+                                ).start()
+
         except Exception as e:
             print(f"[ERROR] {e}")
             traceback.print_exc()
@@ -612,7 +661,12 @@ class GameServer(QuicConnectionProtocol):
             mtype_int = 2 if mtype == "far" else 1
             monster_data += struct.pack("!iffBB", mid, x, y, direction, mtype_int)
 
-        return b"\x01" + player_data + bullet_data + sword_data + monster_data
+        items_list = list(dropped_items.items())
+        items_data = struct.pack("!H", len(items_list))
+        for iid, (x, y, itype) in items_list:
+            items_data += struct.pack("!IiiH", iid, int(x), int(y), itype)
+
+        return b"\x01" + player_data + bullet_data + sword_data + monster_data + items_data
 
 
 async def main():
