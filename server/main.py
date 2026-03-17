@@ -35,8 +35,8 @@ COOLDOWN_TIMES = {
 }
 
 monsters = {
-    -1: (1850, 2100, 5, 225, "close", 0),
-    -2: (1550, 2000, 5, 120, "far", 0),
+    -1: (1850, 2100, 5, 225, "close", 0), #id : (x,y,dir,speed,type,last_attack)
+    -2: (1550, 2000, 5, 130, "far", 0),
 }
 
 
@@ -499,26 +499,16 @@ class GameServer(QuicConnectionProtocol):
             del server_sword_swings[sid]
 
     @staticmethod
-    def handle_monster_attack(mid, mtype, mx, my, dx, dy):
-        angle = math.atan2(dy, dx)
-        angle_deg = math.degrees(angle)
-        if -45 <= angle_deg <= 45:
-            mondir = 4
-        elif 45 < angle_deg <= 135:
-            mondir = 1
-        elif -135 <= angle_deg < -45:
-            mondir = 3
-        else:
-            mondir = 2
+    def handle_monster_attack(mid, mtype, mx, my,angle,mondir):
         if mtype == "far":
             global bullet_id_counter
             bullet_id_counter += 1
-            server_bullets[bullet_id_counter] = (mid, mx, my, angle_deg, 30)
+            server_bullets[bullet_id_counter] = (mid, mx, my, angle, 30)
         else:
             global sword_id_counter
             sword_id_counter += 1
             server_sword_swings[sword_id_counter] = (mid, mondir, 3)
-        return mondir
+        return
 
     @staticmethod
     def update_monsters_pos(dt):
@@ -539,27 +529,24 @@ class GameServer(QuicConnectionProtocol):
                     closest_dy = dy
             dx = closest_dx
             dy = closest_dy
+            angle = math.atan2(dy, dx)
+            angle_deg = math.degrees(angle)
+            if -45 <= angle_deg <= 45:
+                mondir = 4
+            elif 45 < angle_deg <= 135:
+                mondir = 1
+            elif -135 <= angle_deg < -45:
+                mondir = 3
+            else:
+                mondir = 2
             now = time.time()
             if (mtype == "close" and closest_distance <= 40) or (mtype == "far" and closest_distance <= 300):
                 if now - last_attack >= 0.5:
-                    mondir = GameServer.handle_monster_attack(mid, mtype, mx, my, dx, dy)
+                    GameServer.handle_monster_attack(mid, mtype, mx, my,angle_deg,mondir)
                     last_attack = now
-            elif dx == 0 and dy == 0:
-                mondir = 3
-            elif abs(dx) >= abs(dy):
-                if dx > 0:
-                    mondir = 4
-                    mx += speed * dt
-                else:
-                    mondir = 2
-                    mx -= speed * dt
             else:
-                if dy > 0:
-                    mondir = 1
-                    my += speed * dt
-                else:
-                    mondir = 3
-                    my -= speed * dt
+                mx += speed * math.cos(angle) * dt
+                my += speed * math.sin(angle) * dt
             monsters[mid] = (round(mx, 2), round(my, 2), mondir, speed, mtype, last_attack)
 
     @staticmethod
@@ -572,12 +559,12 @@ class GameServer(QuicConnectionProtocol):
         bullet_list = list(server_bullets.items())
         bullet_data = struct.pack("!H", len(bullet_list))
         for bid, (id, x, y, direction, _) in bullet_list:
-            bullet_data += struct.pack("!IiIIf", bid, id, round(x), round(y), direction)
+            bullet_data += struct.pack("!iiiif", bid, id, round(x), round(y), float(direction))
 
         sword_list = list(server_sword_swings.items())
         sword_data = struct.pack("!H", len(sword_list))
         for sid, (id, direction, _) in sword_list:
-            sword_data += struct.pack("!IiB", sid, id, direction)
+            sword_data += struct.pack("!iii", sid, id, direction)
 
         monster_list = list(monsters.items())
         monster_data = struct.pack("!H", len(monster_list))
@@ -597,10 +584,9 @@ async def main():
     async def tick_loop():
         fps_samples = []
         last_time = asyncio.get_event_loop().time()
+        tick_count = 0
         fps_max = 20
         dt = 1 / fps_max
-        tick_count = 0
-
         while True:
             try:
                 await asyncio.sleep(dt)
@@ -635,7 +621,7 @@ async def main():
                         pass
 
                 tick_count += 1
-                if tick_count % (fps_max*3) == 0:  # every ~3 second
+                if tick_count % (fps_max * 3) == 0:  # every ~3 second
                     print(f"[SERVER] FPS: {avg_fps:.1f} (target: {fps_max})")
                     GameServer.send_fps(int(avg_fps))
 
