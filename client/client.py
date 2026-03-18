@@ -1674,7 +1674,7 @@ async def main():
 
             net_timer += dt
             moving = any(game_view.directions.values())
-            if net_timer >= 0.05 and moving:
+            if net_timer >= 0.05 and moving and not game_view.died:
                 direction = game_view.get_direction()
                 equipped = "gun" if game_view.gun_equipped else ("sword" if game_view.sword_equipped else False)
                 current_protocol.send_coordinates(
