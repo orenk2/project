@@ -540,7 +540,7 @@ class GameView(arcade.View):
         }
         self.shmulik_equipped = False
         self.shmulik_list = arcade.SpriteList()
-        self.shmulik_sprite = arcade.Sprite(scale=0.3)
+        self.shmulik_sprite = arcade.Sprite(scale=0.1)
         self.shmulik_sprite.texture = self.shmulik_textures["down"]
         self.shmulik_list.append(self.shmulik_sprite)
 
@@ -1282,7 +1282,7 @@ class GameView(arcade.View):
         self.protocol.send_bullet(self.gun_sprite.center_x, self.gun_sprite.center_y, self.last_direction)
 
     def shoot_shmulik_bullet(self):
-        bullet = arcade.Sprite("graphics/gun/shmulikBULLET.png", scale=0.3)
+        bullet = arcade.Sprite("graphics/gun/shmulikBULLET.png", scale=0.2)
         bullet.position = self.shmulik_sprite.position
         bullet.lifespan = 1.5
         bullet_speed = 10
