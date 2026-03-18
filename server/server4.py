@@ -19,13 +19,20 @@ lb_db_lock = threading.Lock()   # one DB call at a time on this connection
 SERVER_PORT = 9996
 # ──────────────────────────────────────────────────────────────────────────────
 
+# ── FPS / timing constants ────────────────────────────────────────────────────
+fps_max = 80
+BULLET_SPEED_PPS      = 500                          # pixels per second
+BULLET_LIFETIME_TICKS = int(1.5 * fps_max)           # 1.5 s  → 120 ticks @ 80 fps
+SWORD_LIFETIME_TICKS  = max(1, int(0.15 * fps_max))  # 0.15 s → 12  ticks @ 80 fps
+# ──────────────────────────────────────────────────────────────────────────────
+
 connected_clients = set()
 server_bullets = {}
 bullet_id_counter = 0
 server_sword_swings = {}
 sword_id_counter = 0
 
-dropped_items = {}
+dropped_items = {}       # item_id -> (x, y, item_type_int)
 dropped_item_counter = 0
 
 COOLDOWN_TIMES = {
@@ -35,8 +42,8 @@ COOLDOWN_TIMES = {
 }
 
 monsters = {
-    -1: (1850, 2100, 5, 225, "close", 0),
-    -2: (1550, 2000, 5, 120, "far", 0),
+    -1: (1850, 2100, 5, 225, "close", 0), #id : (x,y,dir,speed,type,last_attack)
+    -2: (1550, 2000, 5, 130, "far", 0),
 }
 
 
@@ -249,7 +256,7 @@ class GameServer(QuicConnectionProtocol):
                     username = parts[0].decode()
                     password = parts[1].decode()
                     got_in = True
-                    new_id = remote_get_player_id(username, password)  # ← LB DB
+                    new_id = remote_get_player_id(username, password)
                     if new_id is None:
                         got_in = False
                         new_id = 0
@@ -282,13 +289,13 @@ class GameServer(QuicConnectionProtocol):
                     password = parts[1].decode()
                     confirm_password = parts[2].decode()
                     confirmed = True
-                    if remote_existing_user(username) or password != confirm_password or password == '' or username == '':  # ← LB DB
+                    if remote_existing_user(username) or password != confirm_password or password == '' or username == '':
                         confirmed = False
                     msg = f"signup {confirmed}".encode()
                     self._quic.send_stream_data(event.stream_id, msg, end_stream=False)
                     self.transmit()
                     if confirmed:
-                        player_new_id = remote_add_player(username, password)  # ← LB DB
+                        player_new_id = remote_add_player(username, password)
                         print(f"[SIGNUP] New player: {player_new_id}")
 
                 elif data.startswith(b"skill "):
@@ -355,7 +362,7 @@ class GameServer(QuicConnectionProtocol):
                     x, y, direction = struct.unpack("!HHB", payload)
                     global bullet_id_counter
                     bullet_id_counter += 1
-                    server_bullets[bullet_id_counter] = (p.id, x, y, direction, 30)
+                    server_bullets[bullet_id_counter] = (p.id, x, y, direction, BULLET_LIFETIME_TICKS)
 
                 elif data.startswith(b"sword "):
                     p = players.get(self)
@@ -367,7 +374,7 @@ class GameServer(QuicConnectionProtocol):
                     direction = struct.unpack("!B", payload)[0]
                     global sword_id_counter
                     sword_id_counter += 1
-                    server_sword_swings[sword_id_counter] = (p.id, direction, 3)
+                    server_sword_swings[sword_id_counter] = (p.id, direction, SWORD_LIFETIME_TICKS)
 
                 elif data.startswith(b"inv "):
                     self.handle_inventory_message(data[4:])
@@ -461,8 +468,8 @@ class GameServer(QuicConnectionProtocol):
     @staticmethod
     def tick_bullets():
         to_remove = []
+        speed = BULLET_SPEED_PPS / fps_max          # pixels per tick, time-correct
         for bid, (id, x, y, direction, ticks) in server_bullets.items():
-            speed = 25
             if id >= 0:
                 if direction == 1:
                     y += speed
@@ -497,26 +504,16 @@ class GameServer(QuicConnectionProtocol):
             del server_sword_swings[sid]
 
     @staticmethod
-    def handle_monster_attack(mid, mtype, mx, my, dx, dy):
-        angle = math.atan2(dy, dx)
-        angle_deg = math.degrees(angle)
-        if -45 <= angle_deg <= 45:
-            mondir = 4
-        elif 45 < angle_deg <= 135:
-            mondir = 1
-        elif -135 <= angle_deg < -45:
-            mondir = 3
-        else:
-            mondir = 2
+    def handle_monster_attack(mid, mtype, mx, my, angle, mondir):
         if mtype == "far":
             global bullet_id_counter
             bullet_id_counter += 1
-            server_bullets[bullet_id_counter] = (mid, mx, my, angle_deg, 30)
+            server_bullets[bullet_id_counter] = (mid, mx, my, angle, BULLET_LIFETIME_TICKS)
         else:
             global sword_id_counter
             sword_id_counter += 1
-            server_sword_swings[sword_id_counter] = (mid, mondir, 3)
-        return mondir
+            server_sword_swings[sword_id_counter] = (mid, mondir, SWORD_LIFETIME_TICKS)
+        return
 
     @staticmethod
     def update_monsters_pos(dt):
@@ -537,27 +534,24 @@ class GameServer(QuicConnectionProtocol):
                     closest_dy = dy
             dx = closest_dx
             dy = closest_dy
+            angle = math.atan2(dy, dx)
+            angle_deg = math.degrees(angle)
+            if -45 <= angle_deg <= 45:
+                mondir = 4
+            elif 45 < angle_deg <= 135:
+                mondir = 1
+            elif -135 <= angle_deg < -45:
+                mondir = 3
+            else:
+                mondir = 2
             now = time.time()
             if (mtype == "close" and closest_distance <= 40) or (mtype == "far" and closest_distance <= 300):
                 if now - last_attack >= 0.5:
-                    mondir = GameServer.handle_monster_attack(mid, mtype, mx, my, dx, dy)
+                    GameServer.handle_monster_attack(mid, mtype, mx, my, angle_deg, mondir)
                     last_attack = now
-            elif dx == 0 and dy == 0:
-                mondir = 3
-            elif abs(dx) >= abs(dy):
-                if dx > 0:
-                    mondir = 4
-                    mx += speed * dt
-                else:
-                    mondir = 2
-                    mx -= speed * dt
             else:
-                if dy > 0:
-                    mondir = 1
-                    my += speed * dt
-                else:
-                    mondir = 3
-                    my -= speed * dt
+                mx += speed * math.cos(angle) * dt
+                my += speed * math.sin(angle) * dt
             monsters[mid] = (round(mx, 2), round(my, 2), mondir, speed, mtype, last_attack)
 
     @staticmethod
@@ -570,12 +564,12 @@ class GameServer(QuicConnectionProtocol):
         bullet_list = list(server_bullets.items())
         bullet_data = struct.pack("!H", len(bullet_list))
         for bid, (id, x, y, direction, _) in bullet_list:
-            bullet_data += struct.pack("!IiIIf", bid, id, round(x), round(y), direction)
+            bullet_data += struct.pack("!iiiif", bid, id, round(x), round(y), float(direction))
 
         sword_list = list(server_sword_swings.items())
         sword_data = struct.pack("!H", len(sword_list))
         for sid, (id, direction, _) in sword_list:
-            sword_data += struct.pack("!IiB", sid, id, direction)
+            sword_data += struct.pack("!iii", sid, id, direction)
 
         monster_list = list(monsters.items())
         monster_data = struct.pack("!H", len(monster_list))
@@ -595,10 +589,8 @@ async def main():
     async def tick_loop():
         fps_samples = []
         last_time = asyncio.get_event_loop().time()
-        fps_max = 20
-        dt = 1 / fps_max
         tick_count = 0
-
+        dt = 1 / fps_max
         while True:
             try:
                 await asyncio.sleep(dt)
@@ -633,19 +625,20 @@ async def main():
                         pass
 
                 tick_count += 1
-                if tick_count % (fps_max*3) == 0:  # every ~3 second
+                if tick_count % (fps_max * 3) == 0:  # every ~3 seconds
                     print(f"[SERVER] FPS: {avg_fps:.1f} (target: {fps_max})")
                     GameServer.send_fps(int(avg_fps))
 
             except Exception:
                 traceback.print_exc()
+
     print(f"[SERVER] Started on port {SERVER_PORT}")
 
     config = QuicConfiguration(is_client=False)
     config.load_cert_chain(certfile="cert.pem", keyfile="key.pem")
     config.idle_timeout = 3600.0
 
-    await serve("0.0.0.0", 9996, configuration=config, create_protocol=GameServer)
+    await serve("0.0.0.0", SERVER_PORT, configuration=config, create_protocol=GameServer)
     asyncio.create_task(tick_loop())
     await asyncio.get_event_loop().create_future()
 
@@ -662,6 +655,8 @@ def connect_to_load_balancer(my_port):
         try:
             # ── Control channel ───────────────────────────────────────────────
             ctrl = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            print("[SERVER] Connecting to load balancer...")
+
             ctrl.connect((LB_HOST, 9001))
             lb_socket = ctrl
             print("[LB] Control channel connected")
