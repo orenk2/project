@@ -1466,6 +1466,10 @@ class GameView(arcade.View):
         for pid in gone:
             self._prev_other_positions.pop(pid, None)
             self._other_moving_timer.pop(pid, None)
+            if pid in self.other_sprites:
+                sprite = self.other_sprites.pop(pid)["sprite"]
+                if sprite in self.player_list:
+                    self.player_list.remove(sprite)
 
         moving = any(self.directions.values())
         if moving:
