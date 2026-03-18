@@ -37,6 +37,7 @@ import math
 
 from tmx_parser import ClientTMXParser
 
+GUN_SOUND = arcade.load_sound("sounds/voice.wav")
 TITLE_FONT = ("Arial", 24, "bold")
 player_id: int
 
@@ -54,10 +55,10 @@ PICKUP_RANGE = 100
 inventory = {0: 0, 1: 0, 2: 0, 3: 0, 4: 0}
 
 def play_gun_sound():
-    gun_sound = arcade.load_sound("sounds/voice.wav")
-    arcade.play_sound(gun_sound, volume=1.0)
+    arcade.play_sound(GUN_SOUND, volume=1.0)
 
 
+# is never called
 def print_inventory():
     print("inventory is:")
     for i in range(5):
@@ -155,7 +156,7 @@ class GameClient(QuicConnectionProtocol):
         super().__init__(*args, **kwargs)
         self.players_positions = {}
         self.players = []
-        self.chat_all = None
+        self.chat_all = None #never used
         self.server_bullets = {}
         self.server_sword_swings = {}
         self.monsters_pos = {}
@@ -462,6 +463,7 @@ class GameView(arcade.View):
 
     def __init__(self, protocol) -> None:
         super().__init__()
+        self.item_textures = {1: self.sword_textures["down"]}
         self.protocol = protocol
 
         # ── CLIENT-SIDE MAP LOADING ──────────────────────────────────────
@@ -720,9 +722,8 @@ class GameView(arcade.View):
         self.sprite_list_ground.draw()
         self.sprite_list_obstacles.draw()
 
-        ITEM_TEXTURES = {1: self.sword_textures["down"]}
         for iid, (ix, iy, itype) in self.dropped_items.items():
-            tex = ITEM_TEXTURES.get(itype)
+            tex = self.item_textures.get(itype)
             if tex:
                 arcade.draw_texture_rect(tex, arcade.XYWH(ix, iy, 60, 60))
 
