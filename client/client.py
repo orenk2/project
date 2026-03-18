@@ -1,6 +1,5 @@
 # Fix macOS crash when switching windows
 import os
-from logging import root
 
 try:
     os.environ["NSDocumentRevisionsDebugMode"] = "NO"
@@ -11,6 +10,8 @@ try:
     os.putenv("PYTHONAPPKIT_DISABLE_STATE_RESTORATION", "YES")
     os.putenv("ApplePersistenceIgnoreState", "YES")
     os.putenv("NSQuitAlwaysKeepsWindows", "NO")
+    os.environ["NSAppSleepDisabled"] = "YES"
+    os.putenv("NSAppSleepDisabled", "YES")
 except Exception:
     pass
 
@@ -58,7 +59,6 @@ def play_gun_sound():
     arcade.play_sound(GUN_SOUND, volume=1.0)
 
 
-# is never called
 def print_inventory():
     print("inventory is:")
     for i in range(5):
@@ -136,7 +136,7 @@ def ip_submit(ip_box):
     global server_ip
     server_ip = ip_box.get()
     if not server_ip or server_ip.strip() == "":
-        tk.Label(root,text="cant be left empty",fg= "red").grid(row=5,column=2 )
+        tk.Label(root, text="cant be left empty", fg="red").grid(row=5, column=2)
     else:
         root.quit()
         root.destroy()
@@ -156,7 +156,7 @@ class GameClient(QuicConnectionProtocol):
         super().__init__(*args, **kwargs)
         self.players_positions = {}
         self.players = []
-        self.chat_all = None #never used
+        self.chat_all = None
         self.server_bullets = {}
         self.server_sword_swings = {}
         self.monsters_pos = {}
@@ -169,6 +169,8 @@ class GameClient(QuicConnectionProtocol):
         self.inbox_chat = []
         self.connection_manager = None
         self.dropped_items = {}  # item_id -> (x, y, item_type)
+        self.pending_hp = None   # set by server when HP changes
+        self.died = False        # set by server when player dies
 
     def quic_event_received(self, event):
         if isinstance(event, StreamDataReceived):
@@ -176,6 +178,10 @@ class GameClient(QuicConnectionProtocol):
 
             if data == b"kicked_for_cheating":
                 self.kicked = True
+                return
+
+            if data == b"died":
+                self.died = True
                 return
 
             if data[0:1] == b"\x01":
@@ -191,6 +197,14 @@ class GameClient(QuicConnectionProtocol):
                 return
 
             msg = raw.split(" ")
+
+            if msg[0] == "hp":
+                try:
+                    new_hp = int(msg[1])
+                    self.pending_hp = new_hp
+                except (IndexError, ValueError):
+                    pass
+                return
 
             if msg[0] == "mirror_to":
                 new_port = int(msg[1])
@@ -430,6 +444,11 @@ class GameClient(QuicConnectionProtocol):
         self._quic.send_stream_data(stream_id, msg, end_stream=True)
         self.transmit()
 
+    def send_respawn(self):
+        stream_id = self._quic.get_next_available_stream_id()
+        self._quic.send_stream_data(stream_id, b"respawn", end_stream=True)
+        self.transmit()
+
     def get_players(self):
         return self.players_positions
 
@@ -464,6 +483,8 @@ class GameView(arcade.View):
     def __init__(self, protocol) -> None:
         super().__init__()
         self.protocol = protocol
+        self.died = False
+        self._respawn_button = None
 
         # ── CLIENT-SIDE MAP LOADING ──────────────────────────────────────
         client_dir = os.path.dirname(os.path.abspath(__file__))
@@ -523,7 +544,6 @@ class GameView(arcade.View):
         }
 
         self.item_textures = {1: self.sword_textures["down"]}
-
 
         self.sword_list = arcade.SpriteList()
         self.sword_sprite = arcade.Sprite(scale=0.1)
@@ -723,6 +743,22 @@ class GameView(arcade.View):
                              arcade.color.RED, font_size=50, anchor_x="center", bold=True)
             arcade.draw_text("YOU WERE KICKED FOR CHEATING", self.guy_x, self.guy_y - 20,
                              arcade.color.WHITE, font_size=20, anchor_x="center")
+            return
+
+        if self.died:
+            self.clear((75, 0, 0))
+            self.ui_camera.use()
+            cx = self.window.width / 2
+            cy = self.window.height / 2
+            arcade.draw_text("YOU DIED", cx, cy + 80,
+                             arcade.color.RED, font_size=60, anchor_x="center", bold=True)
+            bw, bh = 200, 50
+            bx1, bx2 = cx - bw / 2, cx + bw / 2
+            by1, by2 = cy - 20, cy + bh - 20
+            arcade.draw_lrbt_rectangle_filled(bx1, bx2, by1, by2, (180, 20, 100))
+            arcade.draw_lrbt_rectangle_outline(bx1, bx2, by1, by2, arcade.color.WHITE, 2)
+            arcade.draw_text("RESPAWN", cx, by1 + 14, arcade.color.WHITE, 20, anchor_x="center")
+            self._respawn_button = {"left": bx1, "right": bx2, "bottom": by1, "top": by2}
             return
 
         self.sprite_list_ground.draw()
@@ -1007,6 +1043,21 @@ class GameView(arcade.View):
     # INPUT
     # ──────────────────────────────────────────────────────────────────────
     def on_mouse_press(self, x, y, button, modifiers):
+        if self.died and self._respawn_button:
+            b = self._respawn_button
+            if b["left"] <= x <= b["right"] and b["bottom"] <= y <= b["top"]:
+                self.died = False
+                self.protocol.died = False
+                self.guy_hp = 100
+                self.guy_x = 1700
+                self.guy_y = 2100
+                self.guy_sprite.position = (self.guy_x, self.guy_y)
+                self.protocol.send_respawn()
+                return
+
+        if self.died:
+            return
+
         for b in self._ui_buttons:
             if b["left"] <= x <= b["right"] and b["bottom"] <= y <= b["top"]:
                 key = b["key"]
@@ -1040,6 +1091,8 @@ class GameView(arcade.View):
                 return
 
     def on_text(self, text: str):
+        if self.died:
+            return
         if not self.typing_chat:
             return
         if text in ("\r", "\n"):
@@ -1048,6 +1101,9 @@ class GameView(arcade.View):
             self.chat_input += text
 
     def on_key_press(self, symbol: int, modifiers: int) -> None:
+        if self.died:
+            return
+
         if self.typing_chat:
             if symbol == arcade.key.ESCAPE:
                 self.typing_chat = False
@@ -1067,9 +1123,9 @@ class GameView(arcade.View):
             if symbol in (arcade.key.LEFT, arcade.key.A):
                 self.directions["left"] = True
             if symbol in (arcade.key.RIGHT, arcade.key.D):
-                  self.directions["right"] = True
+                self.directions["right"] = True
             if symbol in (arcade.key.UP, arcade.key.W):
-                  self.directions["up"] = True
+                self.directions["up"] = True
             if symbol in (arcade.key.DOWN, arcade.key.S):
                 self.directions["down"] = True
             if symbol == arcade.key.X:
@@ -1330,6 +1386,20 @@ class GameView(arcade.View):
     # UPDATE
     # ──────────────────────────────────────────────────────────────────────
     def on_update(self, delta_time: float) -> None:
+        # Check for HP updates from server
+        if self.protocol.pending_hp is not None:
+            self.guy_hp = self.protocol.pending_hp
+            self.protocol.pending_hp = None
+
+        # Check for death from server
+        if self.protocol.died and not self.died:
+            self.died = True
+            self.guy_hp = 0
+            self.directions = {"left": False, "right": False, "up": False, "down": False}
+
+        if self.died:
+            return
+
         if self.my_pid is None:
             self.my_pid = getattr(self.protocol, "player_id", None)
             self.my_username = getattr(self.protocol, "username", None)
@@ -1363,7 +1433,7 @@ class GameView(arcade.View):
             self.guy_sprite.change_x = (self.directions['right'] - self.directions['left']) * self.guy_speed
             self.guy_sprite.change_y = (self.directions['up'] - self.directions['down']) * self.guy_speed
         else:
-            (dx,dy) = self.handle_automove()
+            (dx, dy) = self.handle_automove()
             self.guy_sprite.change_x = dx * self.guy_speed
             self.guy_sprite.change_y = dy * self.guy_speed
 
@@ -1399,6 +1469,10 @@ class GameView(arcade.View):
         for pid in gone:
             self._prev_other_positions.pop(pid, None)
             self._other_moving_timer.pop(pid, None)
+            if pid in self.other_sprites:
+                sprite = self.other_sprites.pop(pid)["sprite"]
+                if sprite in self.player_list:
+                    self.player_list.remove(sprite)
 
         moving = any(self.directions.values())
         if moving:
@@ -1484,23 +1558,19 @@ class GameView(arcade.View):
 
     def will_collide(self, dx, dy):
         old_pos = self.guy_sprite.position
-
         self.guy_sprite.center_x += dx
         self.guy_sprite.center_y += dy
-
         collided = len(arcade.check_for_collision_with_list(
             self.guy_sprite, self.sprite_list_obstacles
         )) > 0
-
         self.guy_sprite.position = old_pos
-
         return collided
 
     def handle_automove(self):
         self.directions = {"left": False, "right": False, "up": False, "down": False}
 
         max_mon_dist = 450
-        stuck_step = self.guy_speed*1.5
+        stuck_step = self.guy_speed * 1.5
 
         total_dx = 0.0
         total_dy = 0.0
@@ -1535,15 +1605,9 @@ class GameView(arcade.View):
 
         if not self.will_collide(step_x, step_y):
             if abs(dx) >= abs(dy):
-                if dx > 0:
-                    self.directions["right"] = True
-                else:
-                    self.directions["left"] = True
+                self.directions["right" if dx > 0 else "left"] = True
             else:
-                if dy > 0:
-                    self.directions["up"] = True
-                else:
-                    self.directions["down"] = True
+                self.directions["up" if dy > 0 else "down"] = True
             return dx, dy
 
         # try sliding on the stronger axis first
@@ -1644,7 +1708,7 @@ async def main():
 
             net_timer += dt
             moving = any(game_view.directions.values())
-            if net_timer >= 0.05 and moving:
+            if net_timer >= 0.05 and moving and not game_view.died:
                 direction = game_view.get_direction()
                 equipped = "gun" if game_view.gun_equipped else ("sword" if game_view.sword_equipped else False)
                 current_protocol.send_coordinates(

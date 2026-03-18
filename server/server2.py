@@ -13,17 +13,17 @@ from aioquic.quic.events import StreamDataReceived
 from aioquic.quic.events import ConnectionTerminated
 
 # ── Load Balancer ─────────────────────────────────────────────────────────────
-lb_socket = None       # async control channel (AUTHORITY / MIRROR / DROP / POS / TICK)
-lb_db_socket = None    # synchronous DB channel  (DB: requests / DBREPLY: responses)
-lb_db_lock = threading.Lock()   # one DB call at a time on this connection
+lb_socket = None
+lb_db_socket = None
+lb_db_lock = threading.Lock()
 SERVER_PORT = 9998
 # ──────────────────────────────────────────────────────────────────────────────
 
 # ── FPS / timing constants ────────────────────────────────────────────────────
 fps_max = 80
-BULLET_SPEED_PPS      = 500                          # pixels per second
-BULLET_LIFETIME_TICKS = int(1.5 * fps_max)           # 1.5 s  → 120 ticks @ 80 fps
-SWORD_LIFETIME_TICKS  = max(1, int(0.15 * fps_max))  # 0.15 s → 12  ticks @ 80 fps
+BULLET_SPEED_PPS      = 500
+BULLET_LIFETIME_TICKS = int(1.5 * fps_max)
+SWORD_LIFETIME_TICKS  = max(1, int(0.15 * fps_max))
 # ──────────────────────────────────────────────────────────────────────────────
 
 connected_clients = set()
@@ -31,8 +31,9 @@ server_bullets = {}
 bullet_id_counter = 0
 server_sword_swings = {}
 sword_id_counter = 0
+sword_hits_processed = set()
 
-dropped_items = {}       # item_id -> (x, y, item_type_int)
+dropped_items = {}
 dropped_item_counter = 0
 
 COOLDOWN_TIMES = {
@@ -41,31 +42,32 @@ COOLDOWN_TIMES = {
     "shield": 12.0
 }
 
+MONSTER_BASE_HP = {"close": 15, "far": 10}
+
 monsters = {
-    -1: (1850, 2100, 5, 225, "close", 0), #id : (x,y,dir,speed,type,last_attack)
-    -2: (1550, 2000, 5, 130, "far", 0),
+    -1: (1850, 2100, 5, 200, "close", 0, 15),
+    -2: (1550, 2000, 5, 120, "far", 0, 10),
 }
 
+monster_respawn_queue = []
 
-# ── Remote DB helpers ─────────────────────────────────────────────────────────
+MONSTER_SPAWN_POSITIONS = {
+    -1: (1850, 2100, 225, "close"),
+    -2: (1550, 2000, 130, "far"),
+}
+
+BULLET_DAMAGE = 5
+SWORD_DAMAGE = 6
+SWORD_HIT_W = 120
+SWORD_HIT_H = 90
+MONSTER_RESPAWN_DELAY = 5.0
+
 
 def db_query(cmd: str) -> str:
-    """
-    Send a DB command to the load balancer and return the raw reply string.
-    Uses a dedicated socket so it never races with the control-message loop.
-
-    cmd examples:
-        "get_player_id:alice:secret"
-        "existing_user:alice"
-        "add_player:alice:secret"
-        "load_inventory:42"
-        "save_inventory:42:0:1:0:0:3"
-    """
     global lb_db_socket
     with lb_db_lock:
         try:
             lb_db_socket.send(f"DB:{cmd}\n".encode())
-            # Read until we get a full DBREPLY line
             buf = ""
             while "\n" not in buf:
                 chunk = lb_db_socket.recv(1024).decode()
@@ -73,7 +75,6 @@ def db_query(cmd: str) -> str:
                     raise ConnectionError("DB socket closed")
                 buf += chunk
             line = buf.split("\n", 1)[0].strip()
-            # line is "DBREPLY:<value>"
             return line.split(":", 1)[1] if ":" in line else "None"
         except Exception as e:
             print(f"[DB QUERY ERROR] {e}")
@@ -81,25 +82,21 @@ def db_query(cmd: str) -> str:
 
 
 def remote_get_player_id(username: str, password: str):
-    """Returns player_id (int) or None."""
     r = db_query(f"get_player_id:{username}:{password}")
     return int(r) if r != "None" else None
 
 
 def remote_existing_user(username: str):
-    """Returns True if the username already exists."""
     r = db_query(f"existing_user:{username}")
     return r != "None"
 
 
 def remote_add_player(username: str, password: str) -> int:
-    """Creates a new player and returns the new player_id."""
     r = db_query(f"add_player:{username}:{password}")
     return int(r)
 
 
 def remote_load_inventory(player_id: int) -> list:
-    """Returns a list of 5 ints."""
     r = db_query(f"load_inventory:{player_id}")
     if r == "None":
         return [0, 0, 0, 0, 0]
@@ -107,7 +104,6 @@ def remote_load_inventory(player_id: int) -> list:
 
 
 def remote_save_inventory(player_id: int, items: list):
-    """Saves the player's 5-slot inventory."""
     slots = ":".join(str(i) for i in items)
     db_query(f"save_inventory:{player_id}:{slots}")
 
@@ -133,7 +129,18 @@ def remote_load_hp(player_id):
     return int(hp)
 
 
-# ──────────────────────────────────────────────────────────────────────────────
+def get_sword_hit_box(sx, sy, direction):
+    hw = SWORD_HIT_W // 2
+    hh = SWORD_HIT_H // 2
+    if direction == 1:   # up
+        return sx - hh, sx + hh, sy, sy + SWORD_HIT_W
+    elif direction == 3: # down
+        return sx - hh, sx + hh, sy - SWORD_HIT_W, sy
+    elif direction == 2: # left
+        return sx - SWORD_HIT_W, sx, sy - hh, sy + hh
+    elif direction == 4: # right
+        return sx, sx + SWORD_HIT_W, sy - hh, sy + hh
+    return sx - hw, sx + hw, sy - hh, sy + hh
 
 
 class Players:
@@ -153,7 +160,13 @@ class Players:
         return list(self._players.values())
 
     def id_exists(self, pid):
-        return any(p.id == pid for p in self._players.values())
+        return any(p.id == pid or getattr(p, "_saved_id", None) == pid for p in self._players.values())
+
+    def get_by_id(self, pid):
+        for conn, p in self._players.items():
+            if p.id == pid:
+                return conn, p
+        return None, None
 
 
 players = Players()
@@ -173,6 +186,8 @@ class Player:
         self.speed_boost_end = 0
         self.last_move_time = time.time()
         self.login_time = 0
+        self.shield_active = False
+        self._saved_id = None
 
     def add_item(self, item):
         for i in range(5):
@@ -191,7 +206,7 @@ class Player:
         if 0 <= slt_num < 5 and 0 <= new_slt < 5:
             if self.inventory[slt_num] == 0 and self.inventory[new_slt] == 0:
                 return False
-            self.inventory[slt_num], self.inventory[new_slt] = self.inventory[new_slt], self.inventory[new_slt]
+            self.inventory[slt_num], self.inventory[new_slt] = self.inventory[new_slt], self.inventory[slt_num]
             return True
         return False
 
@@ -214,14 +229,23 @@ class GameServer(QuicConnectionProtocol):
         connected_clients.discard(self)
         players.remove(self)
 
+    def send_hp_update(self, new_hp):
+        stream_id = self._quic.get_next_available_stream_id()
+        msg = f"hp {new_hp}".encode()
+        self._quic.send_stream_data(stream_id, msg, end_stream=True)
+        self.transmit()
+
+    def send_death(self):
+        stream_id = self._quic.get_next_available_stream_id()
+        self._quic.send_stream_data(stream_id, b"died", end_stream=True)
+        self.transmit()
+
     def quic_event_received(self, event):
         try:
             if isinstance(event, ConnectionTerminated):
                 p = players.get(self)
                 if p:
-                    # Save inventory on disconnect
                     if p.id is not None:
-                        p.hp = 50
                         remote_save_player_state(p.id, p.hp, p.x, p.y, p.inventory)
                     to_remove_b = [bid for bid, bdata in server_bullets.items() if bdata[0] == p.id]
                     for bid in to_remove_b:
@@ -314,7 +338,8 @@ class GameServer(QuicConnectionProtocol):
                     elif skill_name == "life_boost":
                         p.hp = min(100, p.hp + 20)
                     elif skill_name == "shield":
-                        pass
+                        p.shield_active = True
+                        threading.Timer(7.0, lambda: setattr(p, 'shield_active', False)).start()
 
                 elif data.startswith(b"move "):
                     payload = data[5:]
@@ -326,7 +351,6 @@ class GameServer(QuicConnectionProtocol):
                         return
 
                     current_time = time.time()
-
                     time_since_login = current_time - p.login_time
                     if time_since_login < 1.0:
                         p.x, p.y, p.direction, p.equipped = x, y, direction, equipped
@@ -345,8 +369,7 @@ class GameServer(QuicConnectionProtocol):
                     distance = math.sqrt(deltax ** 2 + deltay ** 2)
 
                     if distance > dynamic_limit:
-                        print(
-                            f"[ANTICHEAT] Kicking Player {p.id}: {distance:.2f}px in {dt:.4f}s (Limit: {dynamic_limit:.2f})")
+                        print(f"[ANTICHEAT] Kicking Player {p.id}: {distance:.2f}px in {dt:.4f}s (Limit: {dynamic_limit:.2f})")
                         self.kick_player(p.id)
                         return
 
@@ -376,6 +399,22 @@ class GameServer(QuicConnectionProtocol):
                     sword_id_counter += 1
                     server_sword_swings[sword_id_counter] = (p.id, direction, SWORD_LIFETIME_TICKS)
 
+                elif data.startswith(b"respawn"):
+                    p = players.get(self)
+                    if not p or p._saved_id is None:
+                        return
+                    p.id = p._saved_id
+                    p._saved_id = None
+                    p.hp = 100
+                    p.x = 1700
+                    p.y = 2100
+                    inv_str = "|".join(str(i) for i in p.inventory)
+                    msg = f"login True {p.id} {p.hp} {p.x} {p.y} {inv_str}".encode()
+                    stream_id = self._quic.get_next_available_stream_id()
+                    self._quic.send_stream_data(stream_id, msg, end_stream=False)
+                    self.transmit()
+                    print(f"[RESPAWN] Player {p.id} respawned")
+
                 elif data.startswith(b"inv "):
                     self.handle_inventory_message(data[4:])
 
@@ -393,11 +432,7 @@ class GameServer(QuicConnectionProtocol):
                         global dropped_item_counter
                         dropped_item_counter += 1
                         dropped_items[dropped_item_counter] = (p.x, p.y, itype)
-                        threading.Thread(
-                            target=remote_save_inventory,
-                            args=(p.id, p.inventory),
-                            daemon=True
-                        ).start()
+                        threading.Thread(target=remote_save_inventory, args=(p.id, p.inventory), daemon=True).start()
 
                 elif data.startswith(b"pickup "):
                     payload = data[7:]
@@ -418,11 +453,7 @@ class GameServer(QuicConnectionProtocol):
                                 sid = self._quic.get_next_available_stream_id()
                                 self._quic.send_stream_data(sid, reply, end_stream=True)
                                 self.transmit()
-                                threading.Thread(
-                                    target=remote_save_inventory,
-                                    args=(p.id, p.inventory),
-                                    daemon=True
-                                ).start()
+                                threading.Thread(target=remote_save_inventory, args=(p.id, p.inventory), daemon=True).start()
 
         except Exception as e:
             print(f"[ERROR] {e}")
@@ -441,13 +472,8 @@ class GameServer(QuicConnectionProtocol):
             player.remove_item(slot1)
         elif action == 3:
             player.replace_item(slot1, slot2_or_item)
-        # Persist inventory change to LB/DB
         if player.id is not None:
-            threading.Thread(
-                target=remote_save_inventory,
-                args=(player.id, player.inventory),
-                daemon=True
-            ).start()
+            threading.Thread(target=remote_save_inventory, args=(player.id, player.inventory), daemon=True).start()
 
     def broadcast_chat(self, chat):
         data = f"chat {chat}".encode()
@@ -466,11 +492,41 @@ class GameServer(QuicConnectionProtocol):
             client.transmit()
 
     @staticmethod
+    def damage_player(conn, p, amount):
+        if getattr(p, 'shield_active', False):
+            return
+        p.hp = max(0, p.hp - amount)
+        conn.send_hp_update(p.hp)
+        if p.hp <= 0:
+            conn.send_death()
+            print(f"[DEATH] Player {p.id} died")
+            p._saved_id = p.id
+            p.id = None  # remove from game until respawn
+
+    @staticmethod
+    def damage_monster(mid, amount):
+        if mid not in monsters:
+            return
+        mx, my, mondir, speed, mtype, last_attack, hp = monsters[mid]
+        hp = max(0, hp - amount)
+        if hp <= 0:
+            del monsters[mid]
+            spawn = MONSTER_SPAWN_POSITIONS.get(mid)
+            if spawn:
+                spawn_x, spawn_y, sp, mt = spawn
+                monster_respawn_queue.append((time.time() + MONSTER_RESPAWN_DELAY, mid, (spawn_x, spawn_y, sp, mt)))
+            print(f"[KILL] Monster {mid} killed, respawning in {MONSTER_RESPAWN_DELAY}s")
+        else:
+            monsters[mid] = (mx, my, mondir, speed, mtype, last_attack, hp)
+
+    @staticmethod
     def tick_bullets():
         to_remove = []
-        speed = BULLET_SPEED_PPS / fps_max          # pixels per tick, time-correct
-        for bid, (id, x, y, direction, ticks) in server_bullets.items():
-            if id >= 0:
+        speed = BULLET_SPEED_PPS / fps_max
+        all_players = [(conn, p) for conn, p in [(c, players.get(c)) for c in list(connected_clients)] if p and p.id is not None]
+
+        for bid, (shooter_id, x, y, direction, ticks) in list(server_bullets.items()):
+            if shooter_id >= 0:
                 if direction == 1:
                     y += speed
                 elif direction == 2:
@@ -483,25 +539,76 @@ class GameServer(QuicConnectionProtocol):
                 angle = math.radians(direction)
                 x += speed * math.cos(angle)
                 y += speed * math.sin(angle)
+
+            hit = False
+
+            if shooter_id >= 0:
+                for mid, (mx, my2, mondir, spd, mtype, last_attack, mhp) in list(monsters.items()):
+                    if math.hypot(x - mx, y - my2) < 40:
+                        GameServer.damage_monster(mid, BULLET_DAMAGE)
+                        hit = True
+                        break
+            else:
+                for conn, p in all_players:
+                    if math.hypot(x - p.x, y - p.y) < 40:
+                        GameServer.damage_player(conn, p, BULLET_DAMAGE)
+                        hit = True
+                        break
+
             new_ticks = ticks - 1
-            if new_ticks <= 0:
+            if new_ticks <= 0 or hit:
                 to_remove.append(bid)
             else:
-                server_bullets[bid] = (id, x, y, direction, new_ticks)
+                server_bullets[bid] = (shooter_id, x, y, direction, new_ticks)
+
         for bid in to_remove:
             del server_bullets[bid]
 
     @staticmethod
     def tick_sword_swings():
         to_remove = []
-        for sid, (id, direction, ticks) in server_sword_swings.items():
+        all_players = [(conn, p) for conn, p in [(c, players.get(c)) for c in list(connected_clients)] if p and p.id is not None]
+
+        for sid, (swinger_id, direction, ticks) in list(server_sword_swings.items()):
+            if sid not in sword_hits_processed:
+                sword_hits_processed.add(sid)
+
+                if swinger_id >= 0:
+                    _, swinger = players.get_by_id(swinger_id)
+                    if swinger:
+                        left, right, bottom, top = get_sword_hit_box(swinger.x, swinger.y, direction)
+                        for mid, (mx, my, mondir, spd, mtype, last_attack, mhp) in list(monsters.items()):
+                            if left <= mx <= right and bottom <= my <= top:
+                                GameServer.damage_monster(mid, SWORD_DAMAGE)
+                else:
+                    mid = swinger_id
+                    if mid in monsters:
+                        mx, my, mondir, spd, mtype, last_attack, mhp = monsters[mid]
+                        left, right, bottom, top = get_sword_hit_box(mx, my, direction)
+                        for conn, p in all_players:
+                            if left <= p.x <= right and bottom <= p.y <= top:
+                                GameServer.damage_player(conn, p, SWORD_DAMAGE)
+
             new_ticks = ticks - 1
             if new_ticks <= 0:
                 to_remove.append(sid)
+                sword_hits_processed.discard(sid)
             else:
-                server_sword_swings[sid] = (id, direction, new_ticks)
+                server_sword_swings[sid] = (swinger_id, direction, new_ticks)
+
         for sid in to_remove:
             del server_sword_swings[sid]
+
+    @staticmethod
+    def tick_monster_respawns():
+        now = time.time()
+        to_respawn = [entry for entry in monster_respawn_queue if now >= entry[0]]
+        for entry in to_respawn:
+            _, mid, (spawn_x, spawn_y, speed, mtype) = entry
+            hp = MONSTER_BASE_HP[mtype]
+            monsters[mid] = (spawn_x, spawn_y, 3, speed, mtype, 0, hp)
+            monster_respawn_queue.remove(entry)
+            print(f"[RESPAWN] Monster {mid} respawned")
 
     @staticmethod
     def handle_monster_attack(mid, mtype, mx, my, angle, mondir):
@@ -513,14 +620,13 @@ class GameServer(QuicConnectionProtocol):
             global sword_id_counter
             sword_id_counter += 1
             server_sword_swings[sword_id_counter] = (mid, mondir, SWORD_LIFETIME_TICKS)
-        return
 
     @staticmethod
     def update_monsters_pos(dt):
         active_players = [p for p in players.all() if p.id is not None]
         if not active_players:
             return
-        for mid, (mx, my, mondir, speed, mtype, last_attack) in list(monsters.items()):
+        for mid, (mx, my, mondir, speed, mtype, last_attack, hp) in list(monsters.items()):
             closest_distance = None
             closest_dx = 0
             closest_dy = 0
@@ -545,14 +651,14 @@ class GameServer(QuicConnectionProtocol):
             else:
                 mondir = 2
             now = time.time()
-            if (mtype == "close" and closest_distance <= 40) or (mtype == "far" and closest_distance <= 300):
+            if (mtype == "close" and closest_distance <= 30) or (mtype == "far" and closest_distance <= 300):
                 if now - last_attack >= 0.5:
                     GameServer.handle_monster_attack(mid, mtype, mx, my, angle_deg, mondir)
                     last_attack = now
             else:
                 mx += speed * math.cos(angle) * dt
                 my += speed * math.sin(angle) * dt
-            monsters[mid] = (round(mx, 2), round(my, 2), mondir, speed, mtype, last_attack)
+            monsters[mid] = (round(mx, 2), round(my, 2), mondir, speed, mtype, last_attack, hp)
 
     @staticmethod
     def build_state_packet() -> bytes:
@@ -573,9 +679,9 @@ class GameServer(QuicConnectionProtocol):
 
         monster_list = list(monsters.items())
         monster_data = struct.pack("!H", len(monster_list))
-        for mid, (x, y, direction, _, mtype, _) in monster_list:
+        for mid, (x, y, direction, _, mtype, _, _) in monster_list:
             mtype_int = 2 if mtype == "far" else 1
-            monster_data += struct.pack("!iffBB", mid, x, y, direction, mtype_int)
+            monster_data += struct.pack("!iffBB", mid, float(x), float(y), int(direction), mtype_int)
 
         items_list = list(dropped_items.items())
         items_data = struct.pack("!H", len(items_list))
@@ -595,7 +701,6 @@ async def main():
             try:
                 await asyncio.sleep(dt)
 
-                # --- FPS tracking ---
                 now = asyncio.get_event_loop().time()
                 actual_dt = now - last_time
                 last_time = now
@@ -603,11 +708,11 @@ async def main():
                 if len(fps_samples) > fps_max:
                     fps_samples.pop(0)
                 avg_fps = sum(fps_samples) / len(fps_samples)
-                # --------------------
 
                 if connected_clients:
                     GameServer.tick_bullets()
                     GameServer.tick_sword_swings()
+                    GameServer.tick_monster_respawns()
                     GameServer.update_monsters_pos(dt)
                     packet = GameServer.build_state_packet()
                     for client in connected_clients:
@@ -625,7 +730,7 @@ async def main():
                         pass
 
                 tick_count += 1
-                if tick_count % (fps_max * 3) == 0:  # every ~3 seconds
+                if tick_count % (fps_max * 3) == 0:
                     print(f"[SERVER] FPS: {avg_fps:.1f} (target: {fps_max})")
                     GameServer.send_fps(int(avg_fps))
 
@@ -644,31 +749,22 @@ async def main():
 
 
 def connect_to_load_balancer(my_port):
-    """
-    Opens TWO connections to the LB:
-      lb_socket     — async control channel (REGISTER / POS / TICK / AUTHORITY / MIRROR / DROP)
-      lb_db_socket  — synchronous DB channel  (DB: requests / DBREPLY: responses)
-    """
     global lb_socket, lb_db_socket
     LB_HOST = os.environ.get("LB_HOST", "127.0.0.1")
     while True:
         try:
-            # ── Control channel ───────────────────────────────────────────────
             ctrl = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             print("[SERVER] Connecting to load balancer...")
-
             ctrl.connect((LB_HOST, 9001))
             lb_socket = ctrl
             print("[LB] Control channel connected")
             ctrl.send((f"REGISTER:{my_port}\n").encode())
 
-            # ── DB channel ────────────────────────────────────────────────────
             db_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             db_sock.connect((LB_HOST, 9001))
             lb_db_socket = db_sock
             db_sock.send((f"REGISTER_DB:{my_port}\n").encode())
             print("[LB] DB channel connected")
-            # ─────────────────────────────────────────────────────────────────
 
             buffer = ""
             while True:
@@ -688,8 +784,7 @@ def connect_to_load_balancer(my_port):
                             p = players.get(proto)
                             if p and p.id == pid:
                                 stream_id = proto._quic.get_next_available_stream_id()
-                                proto._quic.send_stream_data(stream_id, f"connect_to {new_port}".encode(),
-                                                             end_stream=True)
+                                proto._quic.send_stream_data(stream_id, f"connect_to {new_port}".encode(), end_stream=True)
                                 proto.transmit()
                                 print(f"[LB] Sent connect_to {new_port} to player {pid}")
 
@@ -700,8 +795,7 @@ def connect_to_load_balancer(my_port):
                             p = players.get(proto)
                             if p and p.id == pid:
                                 stream_id = proto._quic.get_next_available_stream_id()
-                                proto._quic.send_stream_data(stream_id, f"mirror_to {mirror_port}".encode(),
-                                                             end_stream=True)
+                                proto._quic.send_stream_data(stream_id, f"mirror_to {mirror_port}".encode(), end_stream=True)
                                 proto.transmit()
 
                     elif msg.startswith("DROP"):
@@ -724,7 +818,6 @@ def connect_to_load_balancer(my_port):
 
 if __name__ == "__main__":
     threading.Thread(target=connect_to_load_balancer, args=(SERVER_PORT,), daemon=True).start()
-    # Wait until the DB channel is ready before accepting game traffic
     while lb_db_socket is None:
         time.sleep(0.1)
     try:
