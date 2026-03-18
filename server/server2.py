@@ -19,12 +19,19 @@ lb_db_lock = threading.Lock()
 SERVER_PORT = 9998
 # ──────────────────────────────────────────────────────────────────────────────
 
+# ── FPS / timing constants ────────────────────────────────────────────────────
+fps_max = 80
+BULLET_SPEED_PPS      = 500
+BULLET_LIFETIME_TICKS = int(1.5 * fps_max)
+SWORD_LIFETIME_TICKS  = max(1, int(0.15 * fps_max))
+# ──────────────────────────────────────────────────────────────────────────────
+
 connected_clients = set()
 server_bullets = {}
 bullet_id_counter = 0
 server_sword_swings = {}
 sword_id_counter = 0
-sword_hits_processed = set()  # set of sword swing IDs already checked for hits
+sword_hits_processed = set()
 
 dropped_items = {}
 dropped_item_counter = 0
@@ -42,7 +49,7 @@ monsters = {
     -2: (1550, 2000, 5, 120, "far", 0, 10),
 }
 
-monster_respawn_queue = []  # list of (respawn_time, mid, (spawn_x, spawn_y, speed, mtype))
+monster_respawn_queue = []
 
 MONSTER_SPAWN_POSITIONS = {
     -1: (1850, 2100, 225, "close"),
@@ -123,7 +130,6 @@ def remote_load_hp(player_id):
 
 
 def get_sword_hit_box(sx, sy, direction):
-    """Returns (left, right, bottom, top) of sword hit area."""
     hw = SWORD_HIT_W // 2
     hh = SWORD_HIT_H // 2
     if direction == 1:   # up
@@ -378,7 +384,7 @@ class GameServer(QuicConnectionProtocol):
                     x, y, direction = struct.unpack("!HHB", payload)
                     global bullet_id_counter
                     bullet_id_counter += 1
-                    server_bullets[bullet_id_counter] = (p.id, x, y, direction, 30)
+                    server_bullets[bullet_id_counter] = (p.id, x, y, direction, BULLET_LIFETIME_TICKS)
 
                 elif data.startswith(b"sword "):
                     p = players.get(self)
@@ -390,7 +396,7 @@ class GameServer(QuicConnectionProtocol):
                     direction = struct.unpack("!B", payload)[0]
                     global sword_id_counter
                     sword_id_counter += 1
-                    server_sword_swings[sword_id_counter] = (p.id, direction, 3)
+                    server_sword_swings[sword_id_counter] = (p.id, direction, SWORD_LIFETIME_TICKS)
 
                 elif data.startswith(b"respawn"):
                     p = players.get(self)
@@ -484,7 +490,6 @@ class GameServer(QuicConnectionProtocol):
 
     @staticmethod
     def damage_player(conn, p, amount):
-        """Apply damage to a player, send HP update, handle death."""
         if getattr(p, 'shield_active', False):
             return
         p.hp = max(0, p.hp - amount)
@@ -495,7 +500,6 @@ class GameServer(QuicConnectionProtocol):
 
     @staticmethod
     def damage_monster(mid, amount):
-        """Apply damage to a monster, handle death and respawn."""
         if mid not in monsters:
             return
         mx, my, mondir, speed, mtype, last_attack, hp = monsters[mid]
@@ -513,11 +517,11 @@ class GameServer(QuicConnectionProtocol):
     @staticmethod
     def tick_bullets():
         to_remove = []
+        speed = BULLET_SPEED_PPS / fps_max
         all_players = [(conn, p) for conn, p in [(c, players.get(c)) for c in list(connected_clients)] if p and p.id is not None]
 
         for bid, (shooter_id, x, y, direction, ticks) in list(server_bullets.items()):
-            speed = 25
-            if shooter_id >= 0:  # player bullet
+            if shooter_id >= 0:
                 if direction == 1:
                     y += speed
                 elif direction == 2:
@@ -526,7 +530,7 @@ class GameServer(QuicConnectionProtocol):
                     y -= speed
                 elif direction == 4:
                     x += speed
-            else:  # monster bullet
+            else:
                 angle = math.radians(direction)
                 x += speed * math.cos(angle)
                 y += speed * math.sin(angle)
@@ -534,14 +538,12 @@ class GameServer(QuicConnectionProtocol):
             hit = False
 
             if shooter_id >= 0:
-                # Player bullet: check monsters
                 for mid, (mx, my2, mondir, spd, mtype, last_attack, mhp) in list(monsters.items()):
                     if math.hypot(x - mx, y - my2) < 40:
                         GameServer.damage_monster(mid, BULLET_DAMAGE)
                         hit = True
                         break
             else:
-                # Monster bullet: check players
                 for conn, p in all_players:
                     if math.hypot(x - p.x, y - p.y) < 40:
                         GameServer.damage_player(conn, p, BULLET_DAMAGE)
@@ -563,12 +565,10 @@ class GameServer(QuicConnectionProtocol):
         all_players = [(conn, p) for conn, p in [(c, players.get(c)) for c in list(connected_clients)] if p and p.id is not None]
 
         for sid, (swinger_id, direction, ticks) in list(server_sword_swings.items()):
-            # Process hit detection only on the first tick of a new swing
             if sid not in sword_hits_processed:
                 sword_hits_processed.add(sid)
 
                 if swinger_id >= 0:
-                    # Player sword: find swinger position and hit monsters
                     _, swinger = players.get_by_id(swinger_id)
                     if swinger:
                         left, right, bottom, top = get_sword_hit_box(swinger.x, swinger.y, direction)
@@ -576,7 +576,6 @@ class GameServer(QuicConnectionProtocol):
                             if left <= mx <= right and bottom <= my <= top:
                                 GameServer.damage_monster(mid, SWORD_DAMAGE)
                 else:
-                    # Monster sword: find monster position and hit players
                     mid = swinger_id
                     if mid in monsters:
                         mx, my, mondir, spd, mtype, last_attack, mhp = monsters[mid]
@@ -611,11 +610,11 @@ class GameServer(QuicConnectionProtocol):
         if mtype == "far":
             global bullet_id_counter
             bullet_id_counter += 1
-            server_bullets[bullet_id_counter] = (mid, mx, my, angle, 30)
+            server_bullets[bullet_id_counter] = (mid, mx, my, angle, BULLET_LIFETIME_TICKS)
         else:
             global sword_id_counter
             sword_id_counter += 1
-            server_sword_swings[sword_id_counter] = (mid, mondir, 3)
+            server_sword_swings[sword_id_counter] = (mid, mondir, SWORD_LIFETIME_TICKS)
 
     @staticmethod
     def update_monsters_pos(dt):
@@ -692,7 +691,6 @@ async def main():
         fps_samples = []
         last_time = asyncio.get_event_loop().time()
         tick_count = 0
-        fps_max = 20
         dt = 1 / fps_max
         while True:
             try:
@@ -740,7 +738,7 @@ async def main():
     config.load_cert_chain(certfile="cert.pem", keyfile="key.pem")
     config.idle_timeout = 3600.0
 
-    await serve("0.0.0.0", 9998, configuration=config, create_protocol=GameServer)
+    await serve("0.0.0.0", SERVER_PORT, configuration=config, create_protocol=GameServer)
     asyncio.create_task(tick_loop())
     await asyncio.get_event_loop().create_future()
 
