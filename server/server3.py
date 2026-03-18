@@ -160,7 +160,7 @@ class Players:
         return list(self._players.values())
 
     def id_exists(self, pid):
-        return any(p.id == pid for p in self._players.values())
+        return any(p.id == pid or getattr(p, "_saved_id", None) == pid for p in self._players.values())
 
     def get_by_id(self, pid):
         for conn, p in self._players.items():
