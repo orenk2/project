@@ -1,5 +1,6 @@
 # Fix macOS crash when switching windows
 import os
+from logging import root
 
 try:
     os.environ["NSDocumentRevisionsDebugMode"] = "NO"
@@ -133,8 +134,8 @@ def log_in_screen(sender):
 def ip_submit(ip_box):
     global server_ip
     server_ip = ip_box.get()
-    if not server_ip:
-        pass
+    if not server_ip or server_ip.strip() == "":
+        tk.Label(root,text="cant be left empty",fg= "red").grid(row=5,column=2 )
     else:
         root.quit()
         root.destroy()
