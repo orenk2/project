@@ -291,7 +291,7 @@ class GameClient(QuicConnectionProtocol):
         offset += 2
         new_bullets = {}
         for _ in range(bullet_count):
-            bid, pid, x, y, direction, btype = struct.unpack_from("!iiiiif", data, offset)
+            bid, pid, x, y, direction, btype = struct.unpack_from("!iiiiff", data, offset)
             offset += 24
             new_bullets[bid] = (pid, x, y, direction, int(btype))
         self.server_bullets = new_bullets
@@ -540,7 +540,7 @@ class GameView(arcade.View):
         }
         self.shmulik_equipped = False
         self.shmulik_list = arcade.SpriteList()
-        self.shmulik_sprite = arcade.Sprite(scale=0.1)
+        self.shmulik_sprite = arcade.Sprite(scale=0.3)
         self.shmulik_sprite.texture = self.shmulik_textures["down"]
         self.shmulik_list.append(self.shmulik_sprite)
 
@@ -1282,7 +1282,7 @@ class GameView(arcade.View):
         self.protocol.send_bullet(self.gun_sprite.center_x, self.gun_sprite.center_y, self.last_direction)
 
     def shoot_shmulik_bullet(self):
-        bullet = arcade.Sprite("graphics/gun/shmulikBULLET.png", scale=0.2)
+        bullet = arcade.Sprite("graphics/gun/shmulikBULLET.png", scale=0.3)
         bullet.position = self.shmulik_sprite.position
         bullet.lifespan = 1.5
         bullet_speed = 10

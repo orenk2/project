@@ -671,7 +671,7 @@ class GameServer(QuicConnectionProtocol):
         bullet_list = list(server_bullets.items())
         bullet_data = struct.pack("!H", len(bullet_list))
         for bid, (id, x, y, direction, _, btype) in bullet_list:
-            bullet_data += struct.pack("!iiiiif", bid, id, round(x), round(y), float(direction), float(btype))
+            bullet_data += struct.pack("!iiiiff", bid, id, round(x), round(y), float(direction), float(btype))
 
         sword_list = list(server_sword_swings.items())
         sword_data = struct.pack("!H", len(sword_list))
