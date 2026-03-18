@@ -385,7 +385,8 @@ class GameServer(QuicConnectionProtocol):
                     x, y, direction = struct.unpack("!HHB", payload)
                     global bullet_id_counter
                     bullet_id_counter += 1
-                    server_bullets[bullet_id_counter] = (p.id, x, y, direction, BULLET_LIFETIME_TICKS)
+                    btype = 1 if p.equipped == 3 else 0
+                    server_bullets[bullet_id_counter] = (p.id, x, y, direction, BULLET_LIFETIME_TICKS, btype)
 
                 elif data.startswith(b"sword "):
                     p = players.get(self)
@@ -525,7 +526,7 @@ class GameServer(QuicConnectionProtocol):
         speed = BULLET_SPEED_PPS / fps_max
         all_players = [(conn, p) for conn, p in [(c, players.get(c)) for c in list(connected_clients)] if p and p.id is not None]
 
-        for bid, (shooter_id, x, y, direction, ticks) in list(server_bullets.items()):
+        for bid, (shooter_id, x, y, direction, ticks, btype) in list(server_bullets.items()):
             if shooter_id >= 0:
                 if direction == 1:
                     y += speed
@@ -559,7 +560,7 @@ class GameServer(QuicConnectionProtocol):
             if new_ticks <= 0 or hit:
                 to_remove.append(bid)
             else:
-                server_bullets[bid] = (shooter_id, x, y, direction, new_ticks)
+                server_bullets[bid] = (shooter_id, x, y, direction, new_ticks, btype)
 
         for bid in to_remove:
             del server_bullets[bid]
@@ -615,7 +616,7 @@ class GameServer(QuicConnectionProtocol):
         if mtype == "far":
             global bullet_id_counter
             bullet_id_counter += 1
-            server_bullets[bullet_id_counter] = (mid, mx, my, angle, BULLET_LIFETIME_TICKS)
+            server_bullets[bullet_id_counter] = (mid, mx, my, angle, BULLET_LIFETIME_TICKS, 0)
         else:
             global sword_id_counter
             sword_id_counter += 1
@@ -669,8 +670,8 @@ class GameServer(QuicConnectionProtocol):
 
         bullet_list = list(server_bullets.items())
         bullet_data = struct.pack("!H", len(bullet_list))
-        for bid, (id, x, y, direction, _) in bullet_list:
-            bullet_data += struct.pack("!iiiif", bid, id, round(x), round(y), float(direction))
+        for bid, (id, x, y, direction, _, btype) in bullet_list:
+            bullet_data += struct.pack("!iiiiif", bid, id, round(x), round(y), float(direction), float(btype))
 
         sword_list = list(server_sword_swings.items())
         sword_data = struct.pack("!H", len(sword_list))
