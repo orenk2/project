@@ -1,5 +1,6 @@
 # Fix macOS crash when switching windows
 import os
+from logging import root
 
 try:
     os.environ["NSDocumentRevisionsDebugMode"] = "NO"
@@ -36,6 +37,7 @@ import math
 
 from tmx_parser import ClientTMXParser
 
+GUN_SOUND = arcade.load_sound("sounds/voice.wav")
 TITLE_FONT = ("Arial", 24, "bold")
 player_id: int
 
@@ -53,10 +55,10 @@ PICKUP_RANGE = 100
 inventory = {0: 0, 1: 0, 2: 0, 3: 0, 4: 0}
 
 def play_gun_sound():
-    gun_sound = arcade.load_sound("sounds/voice.wav")
-    arcade.play_sound(gun_sound, volume=1.0)
+    arcade.play_sound(GUN_SOUND, volume=1.0)
 
 
+# is never called
 def print_inventory():
     print("inventory is:")
     for i in range(5):
@@ -133,8 +135,8 @@ def log_in_screen(sender):
 def ip_submit(ip_box):
     global server_ip
     server_ip = ip_box.get()
-    if not server_ip:
-        pass
+    if not server_ip or server_ip.strip() == "":
+        tk.Label(root,text="cant be left empty",fg= "red").grid(row=5,column=2 )
     else:
         root.quit()
         root.destroy()
@@ -154,7 +156,7 @@ class GameClient(QuicConnectionProtocol):
         super().__init__(*args, **kwargs)
         self.players_positions = {}
         self.players = []
-        self.chat_all = None
+        self.chat_all = None #never used
         self.server_bullets = {}
         self.server_sword_swings = {}
         self.monsters_pos = {}
@@ -519,6 +521,10 @@ class GameView(arcade.View):
             "left": arcade.load_texture("graphics/sword/swordLEFT.png"),
             "right": arcade.load_texture("graphics/sword/swordRIGHT.png"),
         }
+
+        self.item_textures = {1: self.sword_textures["down"]}
+
+
         self.sword_list = arcade.SpriteList()
         self.sword_sprite = arcade.Sprite(scale=0.1)
         self.sword_sprite.texture = self.sword_textures["down"]
@@ -552,7 +558,10 @@ class GameView(arcade.View):
         self.send_chat_msg = False
         self.guy_speed = 5
         self.directions = {"left": False, "right": False, "up": False, "down": False}
+
         self.auto_move = False
+        self.auto_slide_dir = None
+        self.auto_slide_timer = 0.0
 
         sheet1 = arcade.load_spritesheet("graphics/guysheet1.png")
         texture_list = sheet1.get_texture_grid(size=(128, 128), columns=4, count=16)
@@ -719,9 +728,8 @@ class GameView(arcade.View):
         self.sprite_list_ground.draw()
         self.sprite_list_obstacles.draw()
 
-        ITEM_TEXTURES = {1: self.sword_textures["down"]}
         for iid, (ix, iy, itype) in self.dropped_items.items():
-            tex = ITEM_TEXTURES.get(itype)
+            tex = self.item_textures.get(itype)
             if tex:
                 arcade.draw_texture_rect(tex, arcade.XYWH(ix, iy, 60, 60))
 
@@ -1438,6 +1446,11 @@ class GameView(arcade.View):
                 self.guy_speed = 5
                 self.is_speed_boosted = False
 
+        if self.auto_slide_timer > 0:
+            self.auto_slide_timer -= delta_time
+        else:
+            self.auto_slide_dir = None
+
         for skill in self.cooldowns:
             if self.cooldowns[skill] > 0:
                 self.cooldowns[skill] = max(0.0, self.cooldowns[skill] - delta_time)
@@ -1470,72 +1483,96 @@ class GameView(arcade.View):
         return False
 
     def will_collide(self, dx, dy):
-        old_x = self.guy_sprite.center_x
-        old_y = self.guy_sprite.center_y
+        old_pos = self.guy_sprite.position
 
         self.guy_sprite.center_x += dx
         self.guy_sprite.center_y += dy
 
-        collided = bool(arcade.check_for_collision_with_list(self.guy_sprite, self.sprite_list_obstacles))
+        collided = len(arcade.check_for_collision_with_list(
+            self.guy_sprite, self.sprite_list_obstacles
+        )) > 0
 
-        self.guy_sprite.center_x = old_x
-        self.guy_sprite.center_y = old_y
+        self.guy_sprite.position = old_pos
 
         return collided
 
     def handle_automove(self):
         self.directions = {"left": False, "right": False, "up": False, "down": False}
 
-        if not self.monsters_pos:
-            return 0, 0
+        max_mon_dist = 450
+        stuck_step = self.guy_speed*1.5
 
-        closest_distance = None
-        closest_dx = 0
-        closest_dy = 0
+        total_dx = 0.0
+        total_dy = 0.0
+        threat_found = False
 
         for mid, (mx, my, mondir, mtype) in self.monsters_pos.items():
             dx = self.guy_x - mx
             dy = self.guy_y - my
-            distance = math.hypot(dx, dy)
+            dist = math.hypot(dx, dy)
 
-            if closest_distance is None or distance < closest_distance:
-                closest_distance = distance
-                closest_dx = dx
-                closest_dy = dy
+            if dist == 0:
+                continue
 
-        if closest_distance is None:
+            if dist <= max_mon_dist:
+                threat_found = True
+                weight = 1 / (dist * dist)
+                total_dx += (dx / dist) * weight
+                total_dy += (dy / dist) * weight
+
+        if not threat_found:
             return 0, 0
 
-        angle = math.atan2(closest_dy, closest_dx)
-        dx = math.cos(angle)
-        dy = math.sin(angle)
+        length = math.hypot(total_dx, total_dy)
+        if length == 0:
+            return 0, 0
+
+        dx = total_dx / length
+        dy = total_dy / length
 
         step_x = dx * self.guy_speed
         step_y = dy * self.guy_speed
-        stuck_step = 200
 
         if not self.will_collide(step_x, step_y):
             if abs(dx) >= abs(dy):
-                self.directions["right" if dx > 0 else "left"] = True
+                if dx > 0:
+                    self.directions["right"] = True
+                else:
+                    self.directions["left"] = True
             else:
-                self.directions["up" if dy > 0 else "down"] = True
+                if dy > 0:
+                    self.directions["up"] = True
+                else:
+                    self.directions["down"] = True
             return dx, dy
 
-        if not self.will_collide(0, stuck_step):
-            self.directions["up"] = True
-            return 0, 1
-
-        if not self.will_collide(stuck_step, 0):
-            self.directions["right"] = True
-            return 1, 0
-
-        if not self.will_collide(-self.guy_speed, 0):
-            self.directions["left"] = True
-            return -1, 0
-
-        if not self.will_collide(0, -self.guy_speed):
-            self.directions["down"] = True
-            return 0, -1
+        # try sliding on the stronger axis first
+        if abs(dx) >= abs(dy):
+            if dx > 0 and not self.will_collide(stuck_step, 0):
+                self.directions["right"] = True
+                return 1, 0
+            if dx < 0 and not self.will_collide(-stuck_step, 0):
+                self.directions["left"] = True
+                return -1, 0
+            if dy > 0 and not self.will_collide(0, stuck_step):
+                self.directions["up"] = True
+                return 0, 1
+            if dy < 0 and not self.will_collide(0, -stuck_step):
+                self.directions["down"] = True
+                return 0, -1
+        else:
+            if dy > 0 and not self.will_collide(0, stuck_step):
+                self.directions["up"] = True
+                return 0, 1
+            if dy < 0 and not self.will_collide(0, -stuck_step):
+                self.directions["down"] = True
+                return 0, -1
+            if dx > 0 and not self.will_collide(stuck_step, 0):
+                self.directions["right"] = True
+                return 1, 0
+            if dx < 0 and not self.will_collide(-stuck_step, 0):
+                self.directions["left"] = True
+                return -1, 0
 
         return 0, 0
 
