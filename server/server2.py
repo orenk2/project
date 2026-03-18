@@ -187,6 +187,7 @@ class Player:
         self.last_move_time = time.time()
         self.login_time = 0
         self.shield_active = False
+        self._saved_id = None
 
     def add_item(self, item):
         for i in range(5):
@@ -400,8 +401,10 @@ class GameServer(QuicConnectionProtocol):
 
                 elif data.startswith(b"respawn"):
                     p = players.get(self)
-                    if not p or p.id is None:
+                    if not p or p._saved_id is None:
                         return
+                    p.id = p._saved_id
+                    p._saved_id = None
                     p.hp = 100
                     p.x = 1700
                     p.y = 2100
@@ -497,6 +500,8 @@ class GameServer(QuicConnectionProtocol):
         if p.hp <= 0:
             conn.send_death()
             print(f"[DEATH] Player {p.id} died")
+            p._saved_id = p.id
+            p.id = None  # remove from game until respawn
 
     @staticmethod
     def damage_monster(mid, amount):
