@@ -42,7 +42,7 @@ COOLDOWN_TIMES = {
 }
 
 monsters = {
-    -1: (1850, 2100, 5, 225, "close", 0), #id : (x,y,dir,speed,type,last_attack)
+    -1: (1850, 2100, 5, 200, "close", 0), #id : (x,y,dir,speed,type,last_attack)
     -2: (1550, 2000, 5, 130, "far", 0),
 }
 
@@ -545,7 +545,7 @@ class GameServer(QuicConnectionProtocol):
             else:
                 mondir = 2
             now = time.time()
-            if (mtype == "close" and closest_distance <= 40) or (mtype == "far" and closest_distance <= 300):
+            if (mtype == "close" and closest_distance <= 30) or (mtype == "far" and closest_distance <= 300):
                 if now - last_attack >= 0.5:
                     GameServer.handle_monster_attack(mid, mtype, mx, my, angle_deg, mondir)
                     last_attack = now
