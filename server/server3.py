@@ -48,7 +48,7 @@ MONSTER_BASE_HP = {"close": 15, "far": 10}
 
 monsters = {
     -1: (1850, 2100, 5, 200, "close", 0, 15),
-    -2: (1550, 2000, 5, 120, "far", 0, 10),
+    -2: (1550, 2000, 5, 130, "far", 0, 10),
 }
 
 monster_respawn_queue = []
@@ -336,8 +336,7 @@ class GameServer(QuicConnectionProtocol):
                         return
                     p.skill_cooldowns[skill_name] = current_time
                     if skill_name == "speed_boost":
-                        p.speed_boost_end = current_time + 4.5 + 0.3
-                        p.last_move_time = current_time
+                        p.speed_boost_end = current_time + 4.5
                     elif skill_name == "life_boost":
                         p.hp = min(100, p.hp + 20)
                     elif skill_name == "shield":
@@ -364,7 +363,7 @@ class GameServer(QuicConnectionProtocol):
                     p.last_move_time = current_time
 
                     max_pixels_per_second = 1400 if current_time < p.speed_boost_end else 850
-                    dynamic_limit = (max_pixels_per_second * dt) + 20
+                    dynamic_limit = (max_pixels_per_second * dt * 1.42) + 20
 
                     old_x, old_y = p.x, p.y
                     deltax = x - old_x

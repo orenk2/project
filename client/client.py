@@ -26,7 +26,7 @@ except Exception:
 import arcade
 import asyncio
 import signal
-
+import threading
 try:
     if hasattr(signal, "SIGTRAP"):
         try:
@@ -1227,11 +1227,15 @@ class GameView(arcade.View):
                 self.protocol.send_skill("life_boost")
         if symbol == arcade.key.KEY_2:
             if not self.is_speed_boosted and self.cooldowns["speed_boost"] <= 0:
-                self.guy_speed = 720
-                self.speed_boost_timer = 4.0
-                self.is_speed_boosted = True
+                self.protocol.send_skill("speed_boost")  # ← send FIRST
                 self.cooldowns["speed_boost"] = self.COOLDOWN_MAX["speed_boost"]
-                self.protocol.send_skill("speed_boost")
+                self.is_speed_boosted = True
+                self.speed_boost_timer = 4.0
+
+                def apply_boost():
+                    self.guy_speed = 720  # ← delayed by 80ms
+
+                threading.Timer(0.08, apply_boost).start()
         if symbol == arcade.key.KEY_3:
             if not self.shield_active and self.cooldowns["shield"] <= 0:
                 self.shield_active = True
