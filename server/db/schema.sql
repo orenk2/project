@@ -16,13 +16,3 @@ CREATE TABLE IF NOT EXISTS inventory (
     slot5 INTEGER,
     FOREIGN KEY(player_id) REFERENCES players(id)
 );
-
-CREATE TABLE IF NOT EXISTS monsters (
-    monster_id INTEGER PRIMARY KEY,
-    x REAL,
-    y REAL,
-    direction INTEGER,
-    speed INTEGER,
-    type TEXT,
-    last_attack REAL
-);
