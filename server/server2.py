@@ -37,6 +37,7 @@ sword_hits_processed = set()
 dropped_items = {}
 dropped_item_counter = 0
 LOOT_TABLE = [1, 2, 3, 4]  # item type ids that can drop from monsters
+ITEM_DESPAWN_TIME = 30     # seconds before an uncollected item disappears
 
 COOLDOWN_TIMES = {
     "speed_boost": 10.0,
@@ -435,7 +436,7 @@ class GameServer(QuicConnectionProtocol):
                         p.inventory[slot] = 0
                         global dropped_item_counter
                         dropped_item_counter += 1
-                        dropped_items[dropped_item_counter] = (p.x, p.y, itype)
+                        dropped_items[dropped_item_counter] = (p.x, p.y, itype, time.time())
                         threading.Thread(target=remote_save_inventory, args=(p.id, p.inventory), daemon=True).start()
 
                 elif data.startswith(b"pickup "):
@@ -447,7 +448,7 @@ class GameServer(QuicConnectionProtocol):
                     if not p or p.id is None:
                         return
                     if item_id in dropped_items:
-                        ix, iy, itype = dropped_items[item_id]
+                        ix, iy, itype, _ = dropped_items[item_id]
                         dist = math.hypot(p.x - ix, p.y - iy)
                         if dist <= 100:
                             slot = p.add_item(itype)
@@ -521,7 +522,7 @@ class GameServer(QuicConnectionProtocol):
                 dropped_item_counter += 1
                 offset_x = random.randint(-40, 40)
                 offset_y = random.randint(-40, 40)
-                dropped_items[dropped_item_counter] = (mx + offset_x, my + offset_y, random.choice(LOOT_TABLE))
+                dropped_items[dropped_item_counter] = (mx + offset_x, my + offset_y, random.choice(LOOT_TABLE), time.time())
             spawn = MONSTER_SPAWN_POSITIONS.get(mid)
             if spawn:
                 spawn_x, spawn_y, sp, mt = spawn
@@ -612,6 +613,14 @@ class GameServer(QuicConnectionProtocol):
             del server_sword_swings[sid]
 
     @staticmethod
+    def tick_dropped_items():
+        now = time.time()
+        expired = [iid for iid, (_, _, _, drop_time) in dropped_items.items()
+                   if now - drop_time > ITEM_DESPAWN_TIME]
+        for iid in expired:
+            del dropped_items[iid]
+
+    @staticmethod
     def tick_monster_respawns():
         now = time.time()
         to_respawn = [entry for entry in monster_respawn_queue if now >= entry[0]]
@@ -697,7 +706,7 @@ class GameServer(QuicConnectionProtocol):
 
         items_list = list(dropped_items.items())
         items_data = struct.pack("!H", len(items_list))
-        for iid, (x, y, itype) in items_list:
+        for iid, (x, y, itype, _) in items_list:
             items_data += struct.pack("!IiiH", iid, int(x), int(y), itype)
 
         return b"\x01" + player_data + bullet_data + sword_data + monster_data + items_data
@@ -724,6 +733,7 @@ async def main():
                 if connected_clients:
                     GameServer.tick_bullets()
                     GameServer.tick_sword_swings()
+                    GameServer.tick_dropped_items()
                     GameServer.tick_monster_respawns()
                     GameServer.update_monsters_pos(dt)
                     packet = GameServer.build_state_packet()
