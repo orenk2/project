@@ -606,7 +606,7 @@ class GameView(arcade.View):
         self.dropped_item_sprites = {}  # item_id -> Sprite
         self.chat = ""
         self.send_chat_msg = False
-        self.guy_speed = 5
+        self.guy_speed = 300
         self.directions = {"left": False, "right": False, "up": False, "down": False}
 
         self.auto_move = False
@@ -1227,7 +1227,7 @@ class GameView(arcade.View):
                 self.protocol.send_skill("life_boost")
         if symbol == arcade.key.KEY_2:
             if not self.is_speed_boosted and self.cooldowns["speed_boost"] <= 0:
-                self.guy_speed = 12
+                self.guy_speed = 720
                 self.speed_boost_timer = 4.0
                 self.is_speed_boosted = True
                 self.cooldowns["speed_boost"] = self.COOLDOWN_MAX["speed_boost"]
@@ -1550,16 +1550,18 @@ class GameView(arcade.View):
         self._sync_monster_weapons(delta_time)
 
         if not self.auto_move:
-            self.guy_sprite.change_x = (self.directions['right'] - self.directions['left']) * self.guy_speed
-            self.guy_sprite.change_y = (self.directions['up'] - self.directions['down']) * self.guy_speed
+            self.guy_sprite.change_x = (self.directions['right'] - self.directions[
+                'left']) * self.guy_speed * delta_time
+            self.guy_sprite.change_y = (self.directions['up'] - self.directions['down']) * self.guy_speed * delta_time
         else:
             (dx, dy) = self.handle_automove()
-            self.guy_sprite.change_x = dx * self.guy_speed
-            self.guy_sprite.change_y = dy * self.guy_speed
+            self.guy_sprite.change_x = dx * self.guy_speed * delta_time
+            self.guy_sprite.change_y = dy * self.guy_speed * delta_time
 
         self.collision_ig.update()
         self.guy_x, self.guy_y = self.guy_sprite.position
-        if not hasattr(self, "_last_chunk_x") or math.hypot(self.guy_x - self._last_chunk_x, self.guy_y - self._last_chunk_y) > 64:
+        if not hasattr(self, "_last_chunk_x") or math.hypot(self.guy_x - self._last_chunk_x,
+                                                            self.guy_y - self._last_chunk_y) > 64:
             self._load_visible_chunks()
             self._last_chunk_x = self.guy_x
             self._last_chunk_y = self.guy_y
@@ -1638,7 +1640,8 @@ class GameView(arcade.View):
                     self.sword_swinging = False
             else:
                 self.sword_swing_progress = 0.0
-            self._position_sword_sprite(self.sword_sprite, self.guy_x, self.guy_y, self.last_direction, self.sword_swing_progress)
+            self._position_sword_sprite(self.sword_sprite, self.guy_x, self.guy_y, self.last_direction,
+                                        self.sword_swing_progress)
 
         if self.shield_active:
             self.shield_timer -= delta_time
@@ -1648,7 +1651,7 @@ class GameView(arcade.View):
         if self.speed_boost_timer > 0:
             self.speed_boost_timer -= delta_time
             if self.speed_boost_timer <= 0:
-                self.guy_speed = 5
+                self.guy_speed = 300
                 self.is_speed_boosted = False
 
         if self.auto_slide_timer > 0:
