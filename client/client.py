@@ -1,24 +1,11 @@
 # Fix macOS crash when switching windows
 import os
 import sys
+
 if sys.platform == "win32":
     import ctypes
     try:
         ctypes.windll.winmm.timeBeginPeriod(1)
-    except Exception:
-        pass
-import sys
-
-# Fix Windows low FPS / software rendering
-if sys.platform == "win32":
-    os.environ["PYGLET_WIN_GLES2"] = "0"
-    os.environ["ARCADE_HEADLESS"] = "False"
-    os.environ["SDL_VIDEODRIVER"] = ""
-    # Force pyglet to use hardware OpenGL on Windows
-    try:
-        import pyglet
-        pyglet.options["shadow_window"] = False
-        pyglet.options["debug_gl"] = False
     except Exception:
         pass
 
