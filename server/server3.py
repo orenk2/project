@@ -6,6 +6,7 @@ import traceback
 import time
 import struct
 import math
+import random
 from aioquic.asyncio import serve
 from aioquic.asyncio.protocol import QuicConnectionProtocol
 from aioquic.quic.configuration import QuicConfiguration
@@ -16,7 +17,12 @@ from aioquic.quic.events import ConnectionTerminated
 lb_socket = None
 lb_db_socket = None
 lb_db_lock = threading.Lock()
-SERVER_PORT = 9997
+SERVER_PORT = 9998
+# ──────────────────────────────────────────────────────────────────────────────
+
+# ── Zone configuration ────────────────────────────────────────────────────────
+ZONE_X1, ZONE_X2 = 153600, 307200
+ZONE_Y1, ZONE_Y2 = 0, 86400
 # ──────────────────────────────────────────────────────────────────────────────
 
 # ── FPS / timing constants ────────────────────────────────────────────────────
@@ -44,23 +50,32 @@ COOLDOWN_TIMES = {
 
 MONSTER_BASE_HP = {"close": 15, "far": 10}
 
+# ── MONSTERS (LOCAL SPAWNING - Your exact pattern) ───────────────────────────
 monsters = {
-    -1: (1850, 2100, 5, 200, "close", 0, 15),
-    -2: (1550, 2000, 5, 120, "far", 0, 10),
+    -26: (230400, 43200, 5, 27, "close", 0, 15),  # mid: (x, y, dir, speed, type, last_attack, hp)
 }
+for i in range(-27, -51, -1):
+    mx = random.randint(223400, 237400)
+    my = random.randint(36200, 50200)
+    mdir = 5
+    la = 0
+    if i % 2 != 0:  # close monster
+        mtype = "close"
+        speed = random.randint(200, 220)
+        hp = 15
+    else:  # far monster
+        mtype = "far"
+        speed = random.randint(180, 200)
+        hp = 10
+    monsters[i] = (mx, my, mdir, speed, mtype, la, hp)
 
-monster_respawn_queue = []
-
-MONSTER_SPAWN_POSITIONS = {
-    -1: (1850, 2100, 225, "close"),
-    -2: (1550, 2000, 130, "far"),
-}
+print(f"[MONSTERS] Spawned {len(monsters)} monsters locally for zone")
+# ──────────────────────────────────────────────────────────────────────────────
 
 BULLET_DAMAGE = 5
 SWORD_DAMAGE = 6
 SWORD_HIT_W = 120
 SWORD_HIT_H = 90
-MONSTER_RESPAWN_DELAY = 5.0
 
 
 def db_query(cmd: str) -> str:
@@ -70,7 +85,7 @@ def db_query(cmd: str) -> str:
             lb_db_socket.send(f"DB:{cmd}\n".encode())
             buf = ""
             while "\n" not in buf:
-                chunk = lb_db_socket.recv(1024).decode()
+                chunk = lb_db_socket.recv(4096).decode()
                 if not chunk:
                     raise ConnectionError("DB socket closed")
                 buf += chunk
@@ -501,7 +516,7 @@ class GameServer(QuicConnectionProtocol):
             conn.send_death()
             print(f"[DEATH] Player {p.id} died")
             p._saved_id = p.id
-            p.id = None  # remove from game until respawn
+            p.id = None
 
     @staticmethod
     def damage_monster(mid, amount):
@@ -511,11 +526,7 @@ class GameServer(QuicConnectionProtocol):
         hp = max(0, hp - amount)
         if hp <= 0:
             del monsters[mid]
-            spawn = MONSTER_SPAWN_POSITIONS.get(mid)
-            if spawn:
-                spawn_x, spawn_y, sp, mt = spawn
-                monster_respawn_queue.append((time.time() + MONSTER_RESPAWN_DELAY, mid, (spawn_x, spawn_y, sp, mt)))
-            print(f"[KILL] Monster {mid} killed, respawning in {MONSTER_RESPAWN_DELAY}s")
+            print(f"[KILL] Monster {mid} killed")
         else:
             monsters[mid] = (mx, my, mondir, speed, mtype, last_attack, hp)
 
@@ -598,17 +609,6 @@ class GameServer(QuicConnectionProtocol):
 
         for sid in to_remove:
             del server_sword_swings[sid]
-
-    @staticmethod
-    def tick_monster_respawns():
-        now = time.time()
-        to_respawn = [entry for entry in monster_respawn_queue if now >= entry[0]]
-        for entry in to_respawn:
-            _, mid, (spawn_x, spawn_y, speed, mtype) = entry
-            hp = MONSTER_BASE_HP[mtype]
-            monsters[mid] = (spawn_x, spawn_y, 3, speed, mtype, 0, hp)
-            monster_respawn_queue.remove(entry)
-            print(f"[RESPAWN] Monster {mid} respawned")
 
     @staticmethod
     def handle_monster_attack(mid, mtype, mx, my, angle, mondir):
@@ -712,7 +712,6 @@ async def main():
                 if connected_clients:
                     GameServer.tick_bullets()
                     GameServer.tick_sword_swings()
-                    GameServer.tick_monster_respawns()
                     GameServer.update_monsters_pos(dt)
                     packet = GameServer.build_state_packet()
                     for client in connected_clients:
