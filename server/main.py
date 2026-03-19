@@ -336,7 +336,8 @@ class GameServer(QuicConnectionProtocol):
                         return
                     p.skill_cooldowns[skill_name] = current_time
                     if skill_name == "speed_boost":
-                        p.speed_boost_end = current_time + 4.5
+                        p.speed_boost_end = current_time + 4.5 + 0.3
+                        p.last_move_time = current_time
                     elif skill_name == "life_boost":
                         p.hp = min(100, p.hp + 20)
                     elif skill_name == "shield":
