@@ -670,7 +670,7 @@ class GameView(arcade.View):
             "server_fps": arcade.Text("", 0, 0, self.DARK_PINK, 18),
         }
 
-        self._load_visible_chunks()
+        self._load_visible_chunks(max_per_call=999)
 
     # ──────────────────────────────────────────────────────────────────────
     # CLIENT-SIDE CHUNK LOADING
@@ -704,7 +704,7 @@ class GameView(arcade.View):
                     self.dropped_item_list.append(sp)
                     self.dropped_item_sprites[iid] = sp
 
-    def _load_visible_chunks(self):
+    def _load_visible_chunks(self, max_per_call=3):
         cx, cy = self._get_chunk_key(self.guy_x, self.guy_y)
         should_be_loaded = set()
 
@@ -715,15 +715,29 @@ class GameView(arcade.View):
                 for layer_name in self.tmx_parser.layers.keys():
                     chunk_key = (chunk_x, chunk_y, layer_name)
                     should_be_loaded.add(chunk_key)
-                    if chunk_key not in self.loaded_chunks:
-                        self._load_chunk(chunk_x, chunk_y, layer_name)
-                        self.loaded_chunks.add(chunk_key)
+
+        # Load only a few new chunks per call to avoid frame spikes
+        loaded_count = 0
+        physics_dirty = False
+        for chunk_key in should_be_loaded:
+            if chunk_key not in self.loaded_chunks:
+                cx_k, cy_k, layer_name = chunk_key
+                self._load_chunk(cx_k, cy_k, layer_name)
+                self.loaded_chunks.add(chunk_key)
+                loaded_count += 1
+                if layer_name in ('obstacles', 'collitions'):
+                    physics_dirty = True
+                if loaded_count >= max_per_call:
+                    break
 
         chunks_to_unload = self.loaded_chunks - should_be_loaded
         if chunks_to_unload:
             for chunk_key in chunks_to_unload:
                 self._unload_chunk(chunk_key)
                 self.loaded_chunks.discard(chunk_key)
+            physics_dirty = True
+
+        if physics_dirty:
             self.collision_ig = arcade.PhysicsEngineSimple(self.guy_sprite, walls=self.sprite_list_obstacles)
 
     def _unload_chunk(self, chunk_key):
@@ -1537,7 +1551,10 @@ class GameView(arcade.View):
 
         self.collision_ig.update()
         self.guy_x, self.guy_y = self.guy_sprite.position
-        self._load_visible_chunks()
+        if not hasattr(self, "_last_chunk_x") or math.hypot(self.guy_x - self._last_chunk_x, self.guy_y - self._last_chunk_y) > 64:
+            self._load_visible_chunks()
+            self._last_chunk_x = self.guy_x
+            self._last_chunk_y = self.guy_y
         self.guy_sprite.update_animation(delta_time)
 
         MOVING_GRACE = 0.12
@@ -1830,7 +1847,7 @@ async def main():
                 game_view.send_chat_msg = False
 
             elapsed = time.perf_counter() - now
-            await asyncio.sleep(max(1 / 60 - elapsed, 0.004))
+            await asyncio.sleep(max(1 / 60 - elapsed, 0))
 
 
 if __name__ == "__main__":
