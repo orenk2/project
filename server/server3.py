@@ -386,7 +386,8 @@ class GameServer(QuicConnectionProtocol):
                     global bullet_id_counter
                     bullet_id_counter += 1
                     btype = 1 if p.equipped == 3 else 0
-                    server_bullets[bullet_id_counter] = (p.id, x, y, direction, BULLET_LIFETIME_TICKS, btype)
+                    lifetime = BULLET_LIFETIME_TICKS // 2 if btype == 1 else BULLET_LIFETIME_TICKS
+                    server_bullets[bullet_id_counter] = (p.id, x, y, direction, lifetime, btype)
 
                 elif data.startswith(b"sword "):
                     p = players.get(self)
@@ -543,16 +544,17 @@ class GameServer(QuicConnectionProtocol):
 
             hit = False
 
+            damage = BULLET_DAMAGE // 2 if btype == 1 else BULLET_DAMAGE
             if shooter_id >= 0:
                 for mid, (mx, my2, mondir, spd, mtype, last_attack, mhp) in list(monsters.items()):
                     if math.hypot(x - mx, y - my2) < 40:
-                        GameServer.damage_monster(mid, BULLET_DAMAGE)
+                        GameServer.damage_monster(mid, damage)
                         hit = True
                         break
             else:
                 for conn, p in all_players:
                     if math.hypot(x - p.x, y - p.y) < 40:
-                        GameServer.damage_player(conn, p, BULLET_DAMAGE)
+                        GameServer.damage_player(conn, p, damage)
                         hit = True
                         break
 

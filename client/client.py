@@ -540,7 +540,7 @@ class GameView(arcade.View):
         }
         self.shmulik_equipped = False
         self.shmulik_list = arcade.SpriteList()
-        self.shmulik_sprite = arcade.Sprite(scale=0.3)
+        self.shmulik_sprite = arcade.Sprite(scale=0.1)
         self.shmulik_sprite.texture = self.shmulik_textures["down"]
         self.shmulik_list.append(self.shmulik_sprite)
 
@@ -1282,9 +1282,9 @@ class GameView(arcade.View):
         self.protocol.send_bullet(self.gun_sprite.center_x, self.gun_sprite.center_y, self.last_direction)
 
     def shoot_shmulik_bullet(self):
-        bullet = arcade.Sprite("graphics/gun/shmulikBULLET.png", scale=0.3)
+        bullet = arcade.Sprite("graphics/gun/shmulikBULLET.png", scale=0.2)
         bullet.position = self.shmulik_sprite.position
-        bullet.lifespan = 1.5
+        bullet.lifespan = 0.75
         bullet_speed = 10
         if self.last_direction == "up":
             bullet.change_y = bullet_speed
@@ -1366,7 +1366,8 @@ class GameView(arcade.View):
                 continue
             if bid not in self.other_bullet_sprites:
                 tex_path = "graphics/gun/shmulikBULLET.png" if btype == 1 else "graphics/gun/bullet.png"
-                sprite = arcade.Sprite(tex_path, scale=0.3)
+                scale = 0.2 if btype == 1 else 0.3
+                sprite = arcade.Sprite(tex_path, scale=scale)
                 sprite.angle = {1: 90, 2: 180, 3: -90}.get(direction, 0)
                 self.other_bullet_sprites[bid] = sprite
                 self.other_bullet_list.append(sprite)
@@ -1764,7 +1765,7 @@ async def main():
             moving = any(game_view.directions.values())
             if net_timer >= 0.05 and moving and not game_view.died:
                 direction = game_view.get_direction()
-                equipped = "gun" if game_view.gun_equipped else ("sword" if game_view.sword_equipped else False)
+                equipped = "gun" if game_view.gun_equipped else ("sword" if game_view.sword_equipped else ("shmulik" if game_view.shmulik_equipped else False))
                 current_protocol.send_coordinates(
                     game_view.guy_sprite.center_x,
                     game_view.guy_sprite.center_y,
