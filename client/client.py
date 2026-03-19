@@ -1,5 +1,26 @@
 # Fix macOS crash when switching windows
 import os
+import sys
+if sys.platform == "win32":
+    import ctypes
+    try:
+        ctypes.windll.winmm.timeBeginPeriod(1)
+    except Exception:
+        pass
+import sys
+
+# Fix Windows low FPS / software rendering
+if sys.platform == "win32":
+    os.environ["PYGLET_WIN_GLES2"] = "0"
+    os.environ["ARCADE_HEADLESS"] = "False"
+    os.environ["SDL_VIDEODRIVER"] = ""
+    # Force pyglet to use hardware OpenGL on Windows
+    try:
+        import pyglet
+        pyglet.options["shadow_window"] = False
+        pyglet.options["debug_gl"] = False
+    except Exception:
+        pass
 
 try:
     os.environ["NSDocumentRevisionsDebugMode"] = "NO"
@@ -1802,7 +1823,8 @@ async def main():
         except tk.TclError:
             pass
 
-        window = arcade.Window(title="הפועל זונה", fullscreen=False)
+        window = arcade.Window(title="הפועל זונה", fullscreen=False, vsync=False)
+        window.set_vsync(False)
         game_view = GameView(protocol)
         protocol.game_view = game_view
         window.show_view(game_view)
@@ -1825,6 +1847,7 @@ async def main():
                 game_view.chat_lines.extend(current_protocol.inbox_chat)
                 current_protocol.inbox_chat.clear()
 
+            window.switch_to()
             window.clear()
             game_view.on_draw()
             window.flip()
@@ -1847,7 +1870,11 @@ async def main():
                 game_view.send_chat_msg = False
 
             elapsed = time.perf_counter() - now
-            await asyncio.sleep(max(1 / 60 - elapsed, 0))
+            remaining = 1 / 60 - elapsed
+            if sys.platform == "win32":
+                await asyncio.sleep(max(remaining, 0))
+            else:
+                await asyncio.sleep(max(remaining, 0))
 
 
 if __name__ == "__main__":
