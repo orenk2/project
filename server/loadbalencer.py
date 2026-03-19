@@ -18,8 +18,8 @@ print(socket.gethostbyname(socket.gethostname()))
 
 SCREEN_SIZE = 800
 
-MAP_WIDTH = 4800 * 16
-MAP_HEIGHT = 2700 * 16
+MAP_WIDTH = 4800 * 16 * 4   # 307,200
+MAP_HEIGHT = 2700 * 16 * 4  # 172,800
 
 vertical_split = MAP_WIDTH // 2
 horizontal_split = MAP_HEIGHT // 2

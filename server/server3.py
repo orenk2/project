@@ -17,7 +17,7 @@ from aioquic.quic.events import ConnectionTerminated
 lb_socket = None
 lb_db_socket = None
 lb_db_lock = threading.Lock()
-SERVER_PORT = 9998
+SERVER_PORT = 9997
 # ──────────────────────────────────────────────────────────────────────────────
 
 # ── Zone configuration ────────────────────────────────────────────────────────
