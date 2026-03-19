@@ -1315,11 +1315,13 @@ class GameView(arcade.View):
                     self.other_gun_list.remove(self.other_gun_sprites.pop(pid))
                 continue
             if pid not in self.other_gun_sprites:
-                gun = arcade.Sprite(scale=0.3)
+                scale = 0.1 if equipped == "shmulik" else 0.3
+                gun = arcade.Sprite(scale=scale)
                 gun.texture = self.gun_textures["down"]
                 self.other_gun_sprites[pid] = gun
                 self.other_gun_list.append(gun)
             gun = self.other_gun_sprites[pid]
+            gun.scale = 0.1 if equipped == "shmulik" else 0.3
             textures = self.shmulik_textures if equipped == "shmulik" else self.gun_textures
             gun.texture = textures[direction]
             ox, oy = gun_offsets.get(direction, (0, 0))
@@ -1665,7 +1667,6 @@ class GameView(arcade.View):
                 self.directions["up" if dy > 0 else "down"] = True
             return dx, dy
 
-        # try sliding on the stronger axis first
         if abs(dx) >= abs(dy):
             if dx > 0 and not self.will_collide(stuck_step, 0):
                 self.directions["right"] = True
