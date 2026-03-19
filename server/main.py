@@ -127,7 +127,7 @@ def remote_load_player_state(player_id):
 
 
 def remote_load_hp(player_id):
-    hp = db_query(f"get_player_position:{player_id}")
+    hp = db_query(f"get_player_hp:{player_id}")
     return int(hp)
 
 
@@ -298,11 +298,21 @@ class GameServer(QuicConnectionProtocol):
                         p.hp = int(hp)
                         p.x = x
                         p.y = y
-                        #p.inventory = inventory
+                        p.inventory = inventory
                         p.username = username
                         print(f"[LOGIN] Player {new_id} ({username}) logged in")
                         inv_str = "|".join(str(i) for i in p.inventory)
                         msg = f"login {got_in} {new_id} {p.hp} {p.x} {p.y} {inv_str}".encode()
+                        # Immediately tell the LB where this player is so it can
+                        # fire AUTHORITY right away if the saved position belongs
+                        # to a different server's region.
+                        if lb_socket:
+                            try:
+                                lb_socket.send(
+                                    f"POS:{SERVER_PORT}:{new_id}:{int(p.x)}:{int(p.y)}\n".encode()
+                                )
+                            except Exception as e:
+                                print(f"[LOGIN] Failed to send initial POS to LB: {e}")
                     self._quic.send_stream_data(event.stream_id, msg, end_stream=False)
                     self.transmit()
 
