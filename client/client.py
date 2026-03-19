@@ -171,6 +171,7 @@ class GameClient(QuicConnectionProtocol):
         self.dropped_items = {}  # item_id -> (x, y, item_type)
         self.pending_hp = None   # set by server when HP changes
         self.died = False        # set by server when player dies
+        self.server_fps = 0
 
     def quic_event_received(self, event):
         if isinstance(event, StreamDataReceived):
@@ -270,7 +271,10 @@ class GameClient(QuicConnectionProtocol):
                 self.inbox_chat.append(line)
                 return
             elif msg[0] == "fps":
-                print(msg)
+                try:
+                    self.server_fps = int(msg[1])
+                except (IndexError, ValueError):
+                    pass
 
     def _parse_state_packet(self, data: bytes):
         DIR = {1: "up", 2: "left", 3: "down", 4: "right"}
@@ -662,6 +666,7 @@ class GameView(arcade.View):
             "inspect_id": arcade.Text("", 0, 0, self.DARK_PINK, 12),
             "inspect_name": arcade.Text("", 0, 0, self.DARK_PINK, 12),
             "inspect_hp": arcade.Text("", 0, 0, self.DARK_PINK, 12),
+            "server_fps": arcade.Text("", 0, 0, self.DARK_PINK, 18),
         }
 
         self._load_visible_chunks()
@@ -853,6 +858,14 @@ class GameView(arcade.View):
         hp_t.x = 20
         hp_t.y = self.window.height - 40
         hp_t.draw()
+
+        fps_t = self._text_cache["server_fps"]
+        fps_t.text = f"Server FPS: {self.protocol.server_fps}"
+        fps_t.x = 20
+        fps_t.y = self.window.height - 65
+        fps_t.color = self.DARK_PINK
+        fps_t.draw()
+
         self.draw_bottom_buttons()
         nearby = any(
             math.hypot(self.guy_x - ix, self.guy_y - iy) <= PICKUP_RANGE
