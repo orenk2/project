@@ -543,7 +543,10 @@ class GameView(arcade.View):
             "right": arcade.load_texture("graphics/sword/swordRIGHT.png"),
         }
 
-        self.item_textures = {1: self.sword_textures["down"]}
+        self.item_textures = {
+            1: self.sword_textures["down"],
+            2: self.gun_textures["down"],
+        }
 
         self.sword_list = arcade.SpriteList()
         self.sword_sprite = arcade.Sprite(scale=0.1)

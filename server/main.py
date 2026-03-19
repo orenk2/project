@@ -6,6 +6,7 @@ import traceback
 import time
 import struct
 import math
+import random
 from aioquic.asyncio import serve
 from aioquic.asyncio.protocol import QuicConnectionProtocol
 from aioquic.quic.configuration import QuicConfiguration
@@ -35,6 +36,7 @@ sword_hits_processed = set()
 
 dropped_items = {}
 dropped_item_counter = 0
+LOOT_TABLE = [1, 2]     # item type ids that can drop from monsters
 
 COOLDOWN_TIMES = {
     "speed_boost": 10.0,
@@ -511,6 +513,13 @@ class GameServer(QuicConnectionProtocol):
         hp = max(0, hp - amount)
         if hp <= 0:
             del monsters[mid]
+            num_drops = 2
+            for _ in range(num_drops):
+                global dropped_item_counter
+                dropped_item_counter += 1
+                offset_x = random.randint(-40, 40)
+                offset_y = random.randint(-40, 40)
+                dropped_items[dropped_item_counter] = (mx + offset_x, my + offset_y, random.choice(LOOT_TABLE))
             spawn = MONSTER_SPAWN_POSITIONS.get(mid)
             if spawn:
                 spawn_x, spawn_y, sp, mt = spawn
