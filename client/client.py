@@ -297,7 +297,8 @@ class GameClient(QuicConnectionProtocol):
         for _ in range(bullet_count):
             bid, pid, x, y, direction, btype = struct.unpack_from("!iiiiff", data, offset)
             offset += 24
-            new_bullets[bid] = (pid, x, y, direction, int(btype))
+            safe_btype = 0 if (math.isnan(btype) or math.isinf(btype)) else int(btype)
+            new_bullets[bid] = (pid, x, y, direction, safe_btype)
         self.server_bullets = new_bullets
 
         sword_count = struct.unpack_from("!H", data, offset)[0]
