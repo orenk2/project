@@ -53,7 +53,7 @@ ITEM_COLORS = {
 }
 PICKUP_RANGE = 100
 
-inventory = {0: 0, 1: 0, 2: 0, 3: 0, 4: 0}
+inventory = {0: 2, 1: 0, 2: 0, 3: 0, 4: 0}
 
 def play_gun_sound():
     arcade.play_sound(GUN_SOUND, volume=1.0)
@@ -574,6 +574,8 @@ class GameView(arcade.View):
         self.monsters_pos = {}
 
         self.dropped_items = {}
+        self.dropped_item_list = arcade.SpriteList()
+        self.dropped_item_sprites = {}  # item_id -> Sprite
         self.chat = ""
         self.send_chat_msg = False
         self.guy_speed = 5
@@ -660,6 +662,26 @@ class GameView(arcade.View):
         chunk_x = int(tile_x // self.CHUNK_SIZE)
         chunk_y = int(tile_y // self.CHUNK_SIZE)
         return (chunk_x, chunk_y)
+
+    def sync_dropped_item_sprites(self, new_items: dict):
+        self.dropped_items = new_items
+        # Remove sprites for items no longer on the ground
+        for iid in list(self.dropped_item_sprites):
+            if iid not in new_items:
+                self.dropped_item_list.remove(self.dropped_item_sprites.pop(iid))
+        # Add sprites for newly dropped items
+        for iid, (ix, iy, itype) in new_items.items():
+            if iid not in self.dropped_item_sprites:
+                tex = self.item_textures.get(itype)
+                if tex:
+                    sp = arcade.Sprite()
+                    sp.texture = tex
+                    sp.width = 60
+                    sp.height = 60
+                    sp.center_x = ix
+                    sp.center_y = iy
+                    self.dropped_item_list.append(sp)
+                    self.dropped_item_sprites[iid] = sp
 
     def _load_visible_chunks(self):
         cx, cy = self._get_chunk_key(self.guy_x, self.guy_y)
@@ -764,10 +786,7 @@ class GameView(arcade.View):
         self.sprite_list_ground.draw()
         self.sprite_list_obstacles.draw()
 
-        for iid, (ix, iy, itype) in self.dropped_items.items():
-            tex = self.item_textures.get(itype)
-            if tex:
-                arcade.draw_texture_rect(tex, arcade.XYWH(ix, iy, 60, 60))
+        self.dropped_item_list.draw()
 
         self._world_player_hitboxes = []
         for key, (pid, x, y, direction, equipped) in self.other_players_positions.items():
@@ -1696,7 +1715,7 @@ async def main():
 
             current_protocol = game_view.protocol
             game_view.other_players_positions = current_protocol.get_players()
-            game_view.dropped_items = current_protocol.get_dropped_items()
+            game_view.sync_dropped_item_sprites(current_protocol.get_dropped_items())
 
             if current_protocol.inbox_chat:
                 game_view.chat_lines.extend(current_protocol.inbox_chat)
