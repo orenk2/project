@@ -36,7 +36,7 @@ sword_hits_processed = set()
 
 dropped_items = {}
 dropped_item_counter = 0
-LOOT_TABLE = [1, 2, 3]  # item type ids that can drop from monsters
+LOOT_TABLE = [1, 2, 3, 4]  # item type ids that can drop from monsters
 
 COOLDOWN_TIMES = {
     "speed_boost": 10.0,

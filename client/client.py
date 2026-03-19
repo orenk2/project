@@ -42,7 +42,7 @@ GUN_SOUND = arcade.load_sound("sounds/voice.wav")
 TITLE_FONT = ("Arial", 24, "bold")
 player_id: int
 
-ITEM_NAMES = {1: "sword", 2: "gun", 3: "shmulik", 4: "bow", 5: "arrow", 6: "helmet"}
+ITEM_NAMES = {1: "sword", 2: "gun", 3: "shmulik", 4: "coin", 5: "arrow", 6: "helmet"}
 ITEM_COLORS = {
     1: (180, 180, 200),
     2: (50, 100, 200),
@@ -478,7 +478,7 @@ class GameClient(QuicConnectionProtocol):
 
 
 class GameView(arcade.View):
-    ITEM_IDS = {"sword": 1, "gun": 2, "shmulik": 3, "bow": 4, "arrow": 5, "helmet": 6}
+    ITEM_IDS = {"sword": 1, "gun": 2, "shmulik": 3, "coin": 4, "arrow": 5, "helmet": 6}
 
     def __init__(self, protocol) -> None:
         super().__init__()
@@ -557,7 +557,8 @@ class GameView(arcade.View):
             "right": arcade.load_texture("graphics/sword/swordRIGHT.png"),
         }
 
-        self.item_textures = {1: self.sword_textures["down"], 2: self.gun_textures["down"], 3: self.shmulik_textures["down"]}
+        self.coin_texture = arcade.load_texture("graphics/goldcoin.png")
+        self.item_textures = {1: self.sword_textures["down"], 2: self.gun_textures["down"], 3: self.shmulik_textures["down"], 4: self.coin_texture}
 
         self.sword_list = arcade.SpriteList()
         self.sword_sprite = arcade.Sprite(scale=0.1)
@@ -690,9 +691,8 @@ class GameView(arcade.View):
                 if tex:
                     sp = arcade.Sprite()
                     sp.texture = tex
-                    # Scale sprite so it fits within 60x60 regardless of texture size
-                    max_dim = max(tex.width, tex.height)
-                    sp.scale = 60 / max_dim if max_dim > 0 else 1.0
+                    sp.width = 60
+                    sp.height = 60
                     sp.center_x = ix
                     sp.center_y = iy
                     self.dropped_item_list.append(sp)
