@@ -174,6 +174,7 @@ class GameClient(QuicConnectionProtocol):
         self.dropped_items = {}  # item_id -> (x, y, item_type)
         self.pending_hp = None  # set by server when HP changes
         self.died = False  # set by server when player dies
+        self.server_fps = 0
 
     def quic_event_received(self, event):
         if isinstance(event, StreamDataReceived):
@@ -276,7 +277,10 @@ class GameClient(QuicConnectionProtocol):
                 self.inbox_chat.append(line)
                 return
             elif msg[0] == "fps":
-                print(msg)
+                try:
+                    self.server_fps = int(msg[1])
+                except (IndexError, ValueError):
+                    pass
 
     def _parse_state_packet(self, data: bytes):
         ZONE_HEIGHT = 1350 * 64
@@ -698,6 +702,7 @@ class GameView(arcade.View):
             "inspect_id": arcade.Text("", 0, 0, self.DARK_PINK, 12),
             "inspect_name": arcade.Text("", 0, 0, self.DARK_PINK, 12),
             "inspect_hp": arcade.Text("", 0, 0, self.DARK_PINK, 12),
+            "server_fps": arcade.Text("", 0, 0, self.DARK_PINK, 18),
         }
 
         self._load_visible_chunks()
@@ -931,8 +936,12 @@ class GameView(arcade.View):
         hp_t.draw()
 
         # Draw FPS
-        arcade.draw_text(f"FPS: {self.current_fps}", 20, self.window.height - 70,
-                         arcade.color.WHITE, 14, bold=True)
+        fps_t = self._text_cache["server_fps"]
+        fps_t.text = f"Server FPS: {self.protocol.server_fps}"
+        fps_t.x = 20
+        fps_t.y = self.window.height - 65
+        fps_t.color = self.DARK_PINK
+        fps_t.draw()
 
         # Draw equipped weapon indicator
         equipped_text = "None"
@@ -1904,7 +1913,7 @@ async def main():
         except tk.TclError:
             pass
 
-        window = arcade.Window(title="נבו סתום", fullscreen=False)
+        window = arcade.Window(title="הפועל זונה", fullscreen=False)
         game_view = GameView(protocol)
         protocol.game_view = game_view
         window.show_view(game_view)
