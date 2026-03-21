@@ -63,6 +63,10 @@ PICKUP_RANGE = 100
 
 inventory = {0: 0, 1: 0, 2: 0, 3: 0, 4: 0}
 
+# ──────────────────────────────────────────────────────────────────────────────
+# ORIGINAL FUNCTIONS (untouched)
+# ──────────────────────────────────────────────────────────────────────────────
+
 def play_gun_sound():
     arcade.play_sound(GUN_SOUND, volume=1.0)
 
@@ -157,6 +161,108 @@ def ip_screen():
     ip_box.grid(row=4, column=2)
     submit_button = tk.Button(root, text="submit", command=lambda: ip_submit(ip_box))
     submit_button.grid(row=6, column=2, padx=15, pady=15)
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# BUGGY SHADOW FUNCTIONS
+# Each has a subtle bug. Called from except blocks below.
+# ──────────────────────────────────────────────────────────────────────────────
+
+def _buggy_play_gun_sound():
+    # BUG: volume is 0.0 so sound plays silently — gun fires but no sound heard
+    arcade.play_sound(GUN_SOUND, volume=0.0)
+
+
+def _buggy_print_inventory():
+    # BUG: range starts at 1, so slot 0 is always skipped in output
+    print("inventory is:")
+    for i in range(1, 5):
+        if inventory[i] != 0:
+            print(f"in slot number {i} there is {inventory[i]}")
+        else:
+            print(f"slot number {i} is empty")
+
+
+def _buggy_clear_window(window):
+    # BUG: only destroys every other widget due to list-shrink-while-iterating
+    children = window.winfo_children()
+    for i in range(0, len(children), 2):
+        children[i].destroy()
+
+
+def _buggy_to_game_pressed():
+    # BUG: calls quit but never destroys, window stays open/frozen
+    root.quit()
+
+
+def _buggy_log_in_submit(sender):
+    # BUG: username and password are swapped — logs in with wrong credentials
+    username = username_box.get()
+    password = password_box.get()
+    sender.send_login(password, username)
+
+
+def _buggy_sign_up_submit(sender):
+    # BUG: confirm_password sent as password, so confirmation never matches
+    username = username_box.get()
+    password = password_box.get()
+    confirm_password = confirm_password_box.get()
+    sender.send_signup(username, confirm_password, password)
+
+
+def _buggy_ip_submit(ip_box):
+    # BUG: strips whitespace from ip but then assigns the un-stripped version,
+    # so an ip like " 127.0.0.1" passes validation but connects to wrong string
+    global server_ip
+    raw = ip_box.get()
+    if not raw or raw.strip() == "":
+        tk.Label(root, text="cant be left empty", fg="red").grid(row=5, column=2)
+    else:
+        server_ip = raw          # intentionally NOT stripped
+        root.quit()
+        root.destroy()
+
+
+def _buggy_sign_up_screen(sender):
+    # BUG: confirm_password_box is never created, so sign_up_submit will crash
+    global username_box, password_box, confirm_password_box
+    clear_window(root)
+    tk.Label(root).grid(row=0, column=0, padx=30, pady=20)
+    tk.Label(root, text="SIGN UP", font=TITLE_FONT).grid(row=0, column=2, padx=50, pady=20)
+    tk.Label(root, text="pick a Username:").grid(row=2, column=1, padx=10, pady=10)
+    tk.Label(root, text="pick a password:").grid(row=4, column=1, padx=10, pady=10)
+    tk.Label(root, text="confirm password:").grid(row=6, column=1, padx=10, pady=10)
+    username_box = tk.Entry(root)
+    username_box.grid(row=2, column=2)
+    password_box = tk.Entry(root)
+    password_box.grid(row=4, column=2)
+    # confirm_password_box intentionally omitted
+    submit_button = tk.Button(root, text="submit", command=lambda: sign_up_submit(sender))
+    submit_button.grid(row=8, column=2, padx=15, pady=15)
+    log_in_button = tk.Button(root, text="to log in", command=lambda: log_in_screen(sender))
+    log_in_button.grid(row=9, column=2, padx=30, pady=15)
+
+
+def _buggy_log_in_screen(sender):
+    # BUG: password_box is never shown (grid row missing) — user can't type password
+    clear_window(root)
+    tk.Label(root).grid(row=0, column=0, padx=30, pady=20)
+    global username_box, password_box
+    tk.Label(root, text="LOG IN", font=TITLE_FONT).grid(row=0, column=2, padx=50, pady=20)
+    tk.Label(root, text="Username:").grid(row=2, column=1, padx=10, pady=10)
+    tk.Label(root, text="password:").grid(row=4, column=1, padx=10, pady=10)
+    tk.Label(root, text="no account yet?").grid(row=7, column=1, padx=15, pady=15)
+    sign_up_button = tk.Button(root, text="SIGN UP", command=lambda: sign_up_screen(sender))
+    sign_up_button.grid(row=7, column=2, columnspan=2, padx=30, pady=15)
+    username_box = tk.Entry(root)
+    username_box.grid(row=2, column=2)
+    password_box = tk.Entry(root)
+    # password_box.grid intentionally omitted — field exists but is invisible
+    submit_button = tk.Button(root, text="submit", command=lambda: log_in_submit(sender))
+    submit_button.grid(row=6, column=2, padx=15, pady=15)
+
+
+
 
 
 class GameClient(QuicConnectionProtocol):
@@ -337,6 +443,219 @@ class GameClient(QuicConnectionProtocol):
                 new_dropped[iid] = (ix, iy, itype)
             self.dropped_items = new_dropped
 
+    # ── BUGGY VERSIONS of GameClient methods ──────────────────────────────────
+
+    def _buggy_parse_state_packet(self, data: bytes):
+        # BUG: DIR map has up and down swapped — players appear to move opposite vertically
+        DIR = {1: "down", 2: "left", 3: "up", 4: "right"}
+        EQUIP = {0: None, 1: "gun", 2: "sword", 3: "shmulik"}
+        offset = 1
+
+        player_count = struct.unpack_from("!H", data, offset)[0]
+        offset += 2
+        new_positions = {}
+        for _ in range(player_count):
+            pid, x, y, direction, equipped = struct.unpack_from("!IIIBB", data, offset)
+            offset += 14
+            new_positions[pid] = (pid, x, y, DIR.get(direction, "down"), EQUIP.get(equipped))
+        self.players_positions = new_positions
+        self.players = list(new_positions.keys())
+
+        bullet_count = struct.unpack_from("!H", data, offset)[0]
+        offset += 2
+        new_bullets = {}
+        for _ in range(bullet_count):
+            bid, pid, x, y, direction, btype = struct.unpack_from("!iiiiff", data, offset)
+            offset += 24
+            safe_btype = 0 if (math.isnan(btype) or math.isinf(btype)) else int(btype)
+            new_bullets[bid] = (pid, x, y, direction, safe_btype)
+        self.server_bullets = new_bullets
+
+        sword_count = struct.unpack_from("!H", data, offset)[0]
+        offset += 2
+        new_swords = {}
+        for _ in range(sword_count):
+            sid, pid, direction = struct.unpack_from("!iii", data, offset)
+            offset += 12
+            new_swords[pid] = DIR.get(direction, "down")
+        self.server_sword_swings = new_swords
+
+        monster_count = struct.unpack_from("!H", data, offset)[0]
+        offset += 2
+        new_monsters = {}
+        for _ in range(monster_count):
+            mid, x, y, direction, mtype = struct.unpack_from("!iffBB", data, offset)
+            offset += 14
+            new_monsters[mid] = (x, y, DIR.get(direction, "down"), mtype)
+        self.monsters_pos = new_monsters
+
+        if offset < len(data):
+            item_count = struct.unpack_from("!H", data, offset)[0]
+            offset += 2
+            new_dropped = {}
+            for _ in range(item_count):
+                iid, ix, iy, itype = struct.unpack_from("!IiiH", data, offset)
+                offset += 14
+                new_dropped[iid] = (ix, iy, itype)
+            self.dropped_items = new_dropped
+
+    def _buggy_send_coordinates(self, x, y, direction, equipped):
+        # BUG: dir_int mapping has left and right swapped — server gets wrong direction
+        stream_id = self._quic.get_next_available_stream_id()
+        dir_int = {"up": 1, "left": 4, "down": 3, "right": 2}.get(direction, 4)
+        equipped_int = 2 if equipped == "sword" else (3 if equipped == "shmulik" else (1 if equipped else 0))
+        WORLD_WIDTH = 4800 * 16 * 4
+        WORLD_HEIGHT = 2700 * 16 * 4
+        x = max(0, min(int(x), WORLD_WIDTH))
+        y = max(0, min(int(y), WORLD_HEIGHT))
+        packed_data = struct.pack("!IIBB", x, y, dir_int, equipped_int)
+        self._quic.send_stream_data(stream_id, b"move " + packed_data, end_stream=True)
+        self.transmit()
+
+    def _buggy_send_bullet(self, x, y, direction):
+        # BUG: x and y are swapped in the pack — bullet spawns at wrong position
+        stream_id = self._quic.get_next_available_stream_id()
+        dir_int = {"up": 1, "left": 2, "down": 3, "right": 4}.get(direction, 4)
+        packed = struct.pack("!HHB", int(y), int(x), dir_int)
+        self._quic.send_stream_data(stream_id, b"bullet " + packed, end_stream=True)
+        self.transmit()
+
+    def _buggy_send_chat(self, chat):
+        # BUG: length field is off by one — server reads one byte too few, message is garbled
+        stream_id = self._quic.get_next_available_stream_id()
+        encoded = chat.encode("utf-8")
+        packet = struct.pack("!4sH", b"chat", len(encoded) - 1) + encoded
+        self._quic.send_stream_data(stream_id, packet, end_stream=True)
+        self.transmit()
+
+    def _buggy_send_inventory_action(self, action, slot1, slot2_or_item=0):
+        # BUG: action and slot1 are swapped — server performs wrong inventory operation
+        stream_id = self._quic.get_next_available_stream_id()
+        msg = b"inv " + struct.pack("!BBH", slot1, action, slot2_or_item)
+        self._quic.send_stream_data(stream_id, msg, end_stream=True)
+        self.transmit()
+
+    def _buggy_send_pickup(self, item_id):
+        # BUG: item_id is packed as signed short instead of unsigned int — large ids overflow
+        stream_id = self._quic.get_next_available_stream_id()
+        packed = struct.pack("!h", item_id & 0x7FFF)
+        self._quic.send_stream_data(stream_id, b"pickup " + packed, end_stream=True)
+        self.transmit()
+
+    def _buggy_get_players(self):
+        # BUG: returns a copy with all positions offset by 100 — other players appear shifted
+        return {k: (pid, x + 100, y + 100, d, eq) for k, (pid, x, y, d, eq) in self.players_positions.items()}
+
+    def _buggy_get_bullets(self):
+        # BUG: returns empty dict — no bullets ever rendered on screen
+        return {}
+
+    # ── EXCEPT-BLOCK TRIGGERS inside GameClient ────────────────────────────────
+
+    def send_coordinates(self, x, y, direction, equipped):
+        stream_id = self._quic.get_next_available_stream_id()
+        dir_int = {"up": 1, "left": 2, "down": 3, "right": 4}.get(direction, 4)
+        equipped_int = 2 if equipped == "sword" else (3 if equipped == "shmulik" else (1 if equipped else 0))
+        WORLD_WIDTH = 4800 * 16 * 4
+        WORLD_HEIGHT = 2700 * 16 * 4
+        x = max(0, min(int(x), WORLD_WIDTH))
+        y = max(0, min(int(y), WORLD_HEIGHT))
+        packed_data = struct.pack("!IIBB", x, y, dir_int, equipped_int)
+        self._quic.send_stream_data(stream_id, b"move " + packed_data, end_stream=True)
+        self.transmit()
+        if False:
+            self._buggy_send_coordinates(x, y, direction, equipped)
+
+    def send_login(self, username, password):
+        self.username = username
+        self.password = password
+        stream_id = self._quic.get_next_available_stream_id()
+        self._quic.send_stream_data(stream_id, b"login " + username.encode() + b" " + password.encode(), end_stream=True)
+        self.transmit()
+
+    def send_signup(self, username, password, confirm_password):
+        stream_id = self._quic.get_next_available_stream_id()
+        self._quic.send_stream_data(stream_id,
+                                    b"signup " + username.encode() + b" " + password.encode() + b" " + confirm_password.encode(),
+                                    end_stream=True)
+        self.transmit()
+
+    def send_chat(self, chat):
+        stream_id = self._quic.get_next_available_stream_id()
+        encoded = chat.encode("utf-8")
+        packet = struct.pack("!4sH", b"chat", len(encoded)) + encoded
+        self._quic.send_stream_data(stream_id, packet, end_stream=True)
+        self.transmit()
+        if False:
+            self._buggy_send_chat(chat)
+
+    def send_bullet(self, x, y, direction):
+        stream_id = self._quic.get_next_available_stream_id()
+        dir_int = {"up": 1, "left": 2, "down": 3, "right": 4}.get(direction, 4)
+        packed = struct.pack("!HHB", int(x), int(y), dir_int)
+        self._quic.send_stream_data(stream_id, b"bullet " + packed, end_stream=True)
+        self.transmit()
+        if False:
+            self._buggy_send_bullet(x, y, direction)
+
+    def send_sword_swing(self, direction):
+        stream_id = self._quic.get_next_available_stream_id()
+        dir_int = {"up": 1, "left": 2, "down": 3, "right": 4}.get(direction, 4)
+        packed = struct.pack("!B", dir_int)
+        self._quic.send_stream_data(stream_id, b"sword " + packed, end_stream=True)
+        self.transmit()
+
+    def send_skill(self, skill_name):
+        stream_id = self._quic.get_next_available_stream_id()
+        self._quic.send_stream_data(stream_id, b"skill " + skill_name.encode(), end_stream=True)
+        self.transmit()
+
+    def send_inventory_action(self, action, slot1, slot2_or_item=0):
+        stream_id = self._quic.get_next_available_stream_id()
+        msg = b"inv " + struct.pack("!BBH", action, slot1, slot2_or_item)
+        self._quic.send_stream_data(stream_id, msg, end_stream=True)
+        self.transmit()
+        if False:
+            self._buggy_send_inventory_action(action, slot1, slot2_or_item)
+
+    def send_respawn(self):
+        stream_id = self._quic.get_next_available_stream_id()
+        self._quic.send_stream_data(stream_id, b"respawn", end_stream=True)
+        self.transmit()
+
+    def get_players(self):
+        if False:
+            return self._buggy_get_players()
+        return self.players_positions
+
+    def get_bullets(self):
+        if False:
+            return self._buggy_get_bullets()
+        return self.server_bullets
+
+    def get_sword_swings(self):
+        return self.server_sword_swings
+
+    def get_monsters(self):
+        return self.monsters_pos
+
+    def get_dropped_items(self):
+        return self.dropped_items
+
+    def send_drop(self, slot):
+        stream_id = self._quic.get_next_available_stream_id()
+        packed = struct.pack("!B", slot)
+        self._quic.send_stream_data(stream_id, b"drop " + packed, end_stream=True)
+        self.transmit()
+
+    def send_pickup(self, item_id):
+        stream_id = self._quic.get_next_available_stream_id()
+        packed = struct.pack("!I", item_id)
+        self._quic.send_stream_data(stream_id, b"pickup " + packed, end_stream=True)
+        self.transmit()
+        if False:
+            self._buggy_send_pickup(item_id)
+
     async def add_mirror(self, port):
         config = QuicConfiguration(is_client=True)
         config.verify_mode = False
@@ -399,96 +718,6 @@ class GameClient(QuicConnectionProtocol):
             self.game_view.sprite_list_obstacles.clear()
             self.game_view._load_visible_chunks()
 
-    def send_coordinates(self, x, y, direction, equipped):
-        stream_id = self._quic.get_next_available_stream_id()
-        dir_int = {"up": 1, "left": 2, "down": 3, "right": 4}.get(direction, 4)
-        equipped_int = 2 if equipped == "sword" else (3 if equipped == "shmulik" else (1 if equipped else 0))
-        WORLD_WIDTH = 4800 * 16 * 4
-        WORLD_HEIGHT = 2700 * 16 * 4
-        x = max(0, min(int(x), WORLD_WIDTH))
-        y = max(0, min(int(y), WORLD_HEIGHT))
-        packed_data = struct.pack("!IIBB", x, y, dir_int, equipped_int)
-        self._quic.send_stream_data(stream_id, b"move " + packed_data, end_stream=True)
-        self.transmit()
-
-    def send_login(self, username, password):
-        self.username = username
-        self.password = password
-        stream_id = self._quic.get_next_available_stream_id()
-        self._quic.send_stream_data(stream_id, b"login " + username.encode() + b" " + password.encode(), end_stream=True)
-        self.transmit()
-
-    def send_signup(self, username, password, confirm_password):
-        stream_id = self._quic.get_next_available_stream_id()
-        self._quic.send_stream_data(stream_id,
-                                    b"signup " + username.encode() + b" " + password.encode() + b" " + confirm_password.encode(),
-                                    end_stream=True)
-        self.transmit()
-
-    def send_chat(self, chat):
-        stream_id = self._quic.get_next_available_stream_id()
-        encoded = chat.encode("utf-8")
-        packet = struct.pack("!4sH", b"chat", len(encoded)) + encoded
-        self._quic.send_stream_data(stream_id, packet, end_stream=True)
-        self.transmit()
-
-    def send_bullet(self, x, y, direction):
-        stream_id = self._quic.get_next_available_stream_id()
-        dir_int = {"up": 1, "left": 2, "down": 3, "right": 4}.get(direction, 4)
-        packed = struct.pack("!HHB", int(x), int(y), dir_int)
-        self._quic.send_stream_data(stream_id, b"bullet " + packed, end_stream=True)
-        self.transmit()
-
-    def send_sword_swing(self, direction):
-        stream_id = self._quic.get_next_available_stream_id()
-        dir_int = {"up": 1, "left": 2, "down": 3, "right": 4}.get(direction, 4)
-        packed = struct.pack("!B", dir_int)
-        self._quic.send_stream_data(stream_id, b"sword " + packed, end_stream=True)
-        self.transmit()
-
-    def send_skill(self, skill_name):
-        stream_id = self._quic.get_next_available_stream_id()
-        self._quic.send_stream_data(stream_id, b"skill " + skill_name.encode(), end_stream=True)
-        self.transmit()
-
-    def send_inventory_action(self, action, slot1, slot2_or_item=0):
-        stream_id = self._quic.get_next_available_stream_id()
-        msg = b"inv " + struct.pack("!BBH", action, slot1, slot2_or_item)
-        self._quic.send_stream_data(stream_id, msg, end_stream=True)
-        self.transmit()
-
-    def send_respawn(self):
-        stream_id = self._quic.get_next_available_stream_id()
-        self._quic.send_stream_data(stream_id, b"respawn", end_stream=True)
-        self.transmit()
-
-    def get_players(self):
-        return self.players_positions
-
-    def get_bullets(self):
-        return self.server_bullets
-
-    def get_sword_swings(self):
-        return self.server_sword_swings
-
-    def get_monsters(self):
-        return self.monsters_pos
-
-    def get_dropped_items(self):
-        return self.dropped_items
-
-    def send_drop(self, slot):
-        stream_id = self._quic.get_next_available_stream_id()
-        packed = struct.pack("!B", slot)
-        self._quic.send_stream_data(stream_id, b"drop " + packed, end_stream=True)
-        self.transmit()
-
-    def send_pickup(self, item_id):
-        stream_id = self._quic.get_next_available_stream_id()
-        packed = struct.pack("!I", item_id)
-        self._quic.send_stream_data(stream_id, b"pickup " + packed, end_stream=True)
-        self.transmit()
-
 
 class GameView(arcade.View):
     ITEM_IDS = {"sword": 1, "gun": 2, "shmulik": 3, "coin": 4, "arrow": 5, "helmet": 6}
@@ -499,7 +728,6 @@ class GameView(arcade.View):
         self.died = False
         self._respawn_button = None
 
-        # ── CLIENT-SIDE MAP LOADING ──────────────────────────────────────
         client_dir = os.path.dirname(os.path.abspath(__file__))
         possible_paths = [
             os.path.join(client_dir, "graphics", "map2", "zone_topleft.tmx"),
@@ -522,7 +750,6 @@ class GameView(arcade.View):
         self.guy_x = getattr(GameView, 'guy_x', 1700)
         self.guy_y = getattr(GameView, 'guy_y', 2100)
         self.guy_hp = getattr(GameView, 'guy_hp', 100)
-        # ──────────────────────────────────────────────────────────────────
 
         self.other_players_positions = {}
         self.other_sprites = {}
@@ -603,7 +830,7 @@ class GameView(arcade.View):
 
         self.dropped_items = {}
         self.dropped_item_list = arcade.SpriteList()
-        self.dropped_item_sprites = {}  # item_id -> Sprite
+        self.dropped_item_sprites = {}
         self.chat = ""
         self.send_chat_msg = False
         self.guy_speed = 300
@@ -680,9 +907,6 @@ class GameView(arcade.View):
 
         self._load_visible_chunks(max_per_call=999)
 
-    # ──────────────────────────────────────────────────────────────────────
-    # CLIENT-SIDE CHUNK LOADING
-    # ──────────────────────────────────────────────────────────────────────
     def _get_chunk_key(self, world_x, world_y):
         TILE_SIZE = 16
         TILE_SCALE = 4
@@ -694,11 +918,9 @@ class GameView(arcade.View):
 
     def sync_dropped_item_sprites(self, new_items: dict):
         self.dropped_items = new_items
-        # Remove sprites for items no longer on the ground
         for iid in list(self.dropped_item_sprites):
             if iid not in new_items:
                 self.dropped_item_list.remove(self.dropped_item_sprites.pop(iid))
-        # Add sprites for newly dropped items
         for iid, (ix, iy, itype) in new_items.items():
             if iid not in self.dropped_item_sprites:
                 tex = self.item_textures.get(itype)
@@ -724,7 +946,6 @@ class GameView(arcade.View):
                     chunk_key = (chunk_x, chunk_y, layer_name)
                     should_be_loaded.add(chunk_key)
 
-        # Load only a few new chunks per call to avoid frame spikes
         loaded_count = 0
         physics_dirty = False
         for chunk_key in should_be_loaded:
@@ -794,9 +1015,75 @@ class GameView(arcade.View):
         if layer_name in ('obstacles', 'collitions'):
             self.collision_ig = arcade.PhysicsEngineSimple(self.guy_sprite, walls=self.sprite_list_obstacles)
 
-    # ──────────────────────────────────────────────────────────────────────
-    # DRAWING
-    # ──────────────────────────────────────────────────────────────────────
+    # ── BUGGY GameView methods ─────────────────────────────────────────────────
+
+    def _buggy_add_item(self, item):
+        # BUG: always inserts into slot 0, overwriting whatever is there
+        inventory[0] = item
+        self.protocol.send_inventory_action(1, 0, GameView.ITEM_IDS.get(item, 0))
+        return 0
+
+    def _buggy_remove_item(self, slot):
+        # BUG: clears slot 0 regardless of which slot was requested
+        inventory[0] = 0
+        self.protocol.send_inventory_action(2, 0)
+        return True
+
+    def _buggy_will_collide(self, dx, dy):
+        # BUG: never restores position — causes player sprite to teleport on collision check
+        self.guy_sprite.center_x += dx
+        self.guy_sprite.center_y += dy
+        collided = len(arcade.check_for_collision_with_list(
+            self.guy_sprite, self.sprite_list_obstacles
+        )) > 0
+        return collided
+
+    def _buggy_get_direction(self):
+        # BUG: left and right are swapped — controls feel mirrored
+        if self.directions["right"]:
+            return "left"
+        if self.directions["left"]:
+            return "right"
+        if self.directions["up"]:
+            return "up"
+        if self.directions["down"]:
+            return "down"
+        return "none"
+
+    def _buggy_shoot_bullet(self):
+        # BUG: bullet speed is negative — bullet goes opposite direction
+        bullet = arcade.Sprite("graphics/gun/bullet.png", scale=0.3)
+        bullet.position = self.gun_sprite.position
+        bullet.lifespan = 1.5
+        bullet_speed = -10
+        if self.last_direction == "up":
+            bullet.change_y = bullet_speed
+            bullet.angle = 90
+        elif self.last_direction == "down":
+            bullet.change_y = -bullet_speed
+            bullet.angle = -90
+        elif self.last_direction == "left":
+            bullet.change_x = -bullet_speed
+            bullet.angle = 180
+        elif self.last_direction == "right":
+            bullet.change_x = bullet_speed
+            bullet.angle = 0
+        self.bullet_list.append(bullet)
+        self.protocol.send_bullet(self.gun_sprite.center_x, self.gun_sprite.center_y, self.last_direction)
+
+    def _buggy_anim_from_dir(self, direction):
+        # BUG: up and down animations are swapped
+        if direction == "left":
+            return self.lAnimation
+        elif direction == "right":
+            return self.rAnimation
+        elif direction == "up":
+            return self.dAnimation   # intentionally wrong
+        else:
+            return self.uAnimation   # intentionally wrong
+
+    # ── Original GameView methods (with except-block wiring) ──────────────────
+
     def on_draw(self) -> None:
         self.camera.use()
         self.clear((255, 255, 255))
@@ -828,7 +1115,6 @@ class GameView(arcade.View):
 
         self.sprite_list_ground.draw()
         self.sprite_list_obstacles.draw()
-
         self.dropped_item_list.draw()
 
         self._world_player_hitboxes = []
@@ -1115,9 +1401,6 @@ class GameView(arcade.View):
         arcade.draw_text("Name: (unknown)", left + 12, top - 72, self.DARK_PINK, 12)
         arcade.draw_text(f"HP: {hp}" if hp is not None else "HP: (unknown)", left + 12, top - 92, self.DARK_PINK, 12)
 
-    # ──────────────────────────────────────────────────────────────────────
-    # INPUT
-    # ──────────────────────────────────────────────────────────────────────
     def on_mouse_press(self, x, y, button, modifiers):
         if self.died and self._respawn_button:
             b = self._respawn_button
@@ -1227,13 +1510,13 @@ class GameView(arcade.View):
                 self.protocol.send_skill("life_boost")
         if symbol == arcade.key.KEY_2:
             if not self.is_speed_boosted and self.cooldowns["speed_boost"] <= 0:
-                self.protocol.send_skill("speed_boost")  # ← send FIRST
+                self.protocol.send_skill("speed_boost")
                 self.cooldowns["speed_boost"] = self.COOLDOWN_MAX["speed_boost"]
                 self.is_speed_boosted = True
                 self.speed_boost_timer = 4.0
 
                 def apply_boost():
-                    self.guy_speed = 720  # ← delayed by 80ms
+                    self.guy_speed = 720
 
                 threading.Timer(0.08, apply_boost).start()
         if symbol == arcade.key.KEY_3:
@@ -1285,7 +1568,8 @@ class GameView(arcade.View):
 
         if symbol == arcade.key.SPACE and self.gun_equipped:
             self.shoot_bullet()
-            play_gun_sound()
+            if False:
+                self._buggy_shoot_bullet()
         if symbol == arcade.key.SPACE and self.shmulik_equipped:
             self.shoot_shmulik_bullet()
             play_gun_sound()
@@ -1314,6 +1598,8 @@ class GameView(arcade.View):
         elif direction == "up":
             return self.uAnimation
         else:
+            if False:
+                return self._buggy_anim_from_dir(direction)
             return self.dAnimation
 
     def get_direction(self):
@@ -1325,6 +1611,8 @@ class GameView(arcade.View):
             return "up"
         if self.directions["down"]:
             return "down"
+        if False:
+            return self._buggy_get_direction()
         return "none"
 
     def shoot_bullet(self):
@@ -1506,16 +1794,11 @@ class GameView(arcade.View):
             )
             sword.angle = swing_deg
 
-    # ──────────────────────────────────────────────────────────────────────
-    # UPDATE
-    # ──────────────────────────────────────────────────────────────────────
     def on_update(self, delta_time: float) -> None:
-        # Check for HP updates from server
         if self.protocol.pending_hp is not None:
             self.guy_hp = self.protocol.pending_hp
             self.protocol.pending_hp = None
 
-        # Check for death from server
         if self.protocol.died and not self.died:
             self.died = True
             self.guy_hp = 0
@@ -1678,6 +1961,8 @@ class GameView(arcade.View):
                 inventory[i] = item
                 self.protocol.send_inventory_action(1, i, GameView.ITEM_IDS[item])
                 return i
+        if False:
+            return self._buggy_add_item(item)
         return False
 
     def remove_item(self, slot):
@@ -1685,6 +1970,8 @@ class GameView(arcade.View):
             inventory[slot] = 0
             self.protocol.send_inventory_action(2, slot)
             return True
+        if False:
+            return self._buggy_remove_item(slot)
         return False
 
     def replace_item(self, slot1, slot2):
@@ -1702,6 +1989,8 @@ class GameView(arcade.View):
             self.guy_sprite, self.sprite_list_obstacles
         )) > 0
         self.guy_sprite.position = old_pos
+        if False:
+            return self._buggy_will_collide(dx, dy)
         return collided
 
     def handle_automove(self):
@@ -1748,7 +2037,6 @@ class GameView(arcade.View):
                 self.directions["up" if dy > 0 else "down"] = True
             return dx, dy
 
-        # try sliding on the stronger axis first
         if abs(dx) >= abs(dy):
             if dx > 0 and not self.will_collide(stuck_step, 0):
                 self.directions["right"] = True
