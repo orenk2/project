@@ -26,6 +26,7 @@ except Exception:
 import arcade
 import asyncio
 import signal
+import threading
 
 try:
     if hasattr(signal, "SIGTRAP"):
@@ -249,7 +250,8 @@ class GameClient(QuicConnectionProtocol):
                     self.player_id = int(msg[2])
                     GameView.guy_hp = int(msg[3])
                     GameView.guy_x = int(msg[4])
-                    GameView.guy_y = int(msg[5])
+                    ZONE_HEIGHT = 1350 * 64
+                    GameView.guy_y = ZONE_HEIGHT - int(msg[5])
                     GameView.inventory = {i: int(v) for i, v in enumerate(msg[6].split("|"))}
                 else:
                     tk.Label(root, text="username or password incorrect", fg="red").grid(row=5, column=2, columnspan=2)
@@ -285,6 +287,7 @@ class GameClient(QuicConnectionProtocol):
                     pass
 
     def _parse_state_packet(self, data: bytes):
+        ZONE_HEIGHT = 1350 * 64
         DIR = {1: "up", 2: "left", 3: "down", 4: "right"}
         EQUIP = {0: None, 1: "gun", 2: "sword", 3: "shmulik"}
         offset = 1
@@ -295,7 +298,7 @@ class GameClient(QuicConnectionProtocol):
         for _ in range(player_count):
             pid, x, y, direction, equipped = struct.unpack_from("!IIIBB", data, offset)
             offset += 14
-            new_positions[pid] = (pid, x, y, DIR.get(direction, "down"), EQUIP.get(equipped))
+            new_positions[pid] = (pid, x, ZONE_HEIGHT - y, DIR.get(direction, "down"), EQUIP.get(equipped))
         self.players_positions = new_positions
         self.players = list(new_positions.keys())
 
@@ -306,7 +309,7 @@ class GameClient(QuicConnectionProtocol):
             bid, pid, x, y, direction, btype = struct.unpack_from("!iiiiff", data, offset)
             offset += 24
             safe_btype = 0 if (math.isnan(btype) or math.isinf(btype)) else int(btype)
-            new_bullets[bid] = (pid, x, y, direction, safe_btype)
+            new_bullets[bid] = (pid, x, ZONE_HEIGHT - y, direction, safe_btype)
         self.server_bullets = new_bullets
 
         sword_count = struct.unpack_from("!H", data, offset)[0]
@@ -324,7 +327,7 @@ class GameClient(QuicConnectionProtocol):
         for _ in range(monster_count):
             mid, x, y, direction, mtype = struct.unpack_from("!iffBB", data, offset)
             offset += 14
-            new_monsters[mid] = (x, y, DIR.get(direction, "down"), mtype)
+            new_monsters[mid] = (x, ZONE_HEIGHT - y, DIR.get(direction, "down"), mtype)
         self.monsters_pos = new_monsters
 
         if offset < len(data):
@@ -334,7 +337,7 @@ class GameClient(QuicConnectionProtocol):
             for _ in range(item_count):
                 iid, ix, iy, itype = struct.unpack_from("!IiiH", data, offset)
                 offset += 14
-                new_dropped[iid] = (ix, iy, itype)
+                new_dropped[iid] = (ix, ZONE_HEIGHT - iy, itype)
             self.dropped_items = new_dropped
 
     async def add_mirror(self, port):
@@ -402,12 +405,20 @@ class GameClient(QuicConnectionProtocol):
     def send_coordinates(self, x, y, direction, equipped):
         stream_id = self._quic.get_next_available_stream_id()
         dir_int = {"up": 1, "left": 2, "down": 3, "right": 4}.get(direction, 4)
-        equipped_int = 2 if equipped == "sword" else (3 if equipped == "shmulik" else (1 if equipped else 0))
+        if equipped == "sword":
+            equipped_int = 2
+        elif equipped == "shmulik":
+            equipped_int = 3
+        elif equipped == "gun":
+            equipped_int = 1
+        else:
+            equipped_int = 0
         WORLD_WIDTH = 4800 * 16 * 4
         WORLD_HEIGHT = 2700 * 16 * 4
+        ZONE_HEIGHT = 1350 * 64
         x = max(0, min(int(x), WORLD_WIDTH))
-        y = max(0, min(int(y), WORLD_HEIGHT))
-        packed_data = struct.pack("!IIBB", x, y, dir_int, equipped_int)
+        server_y = max(0, min(int(ZONE_HEIGHT - y), WORLD_HEIGHT))
+        packed_data = struct.pack("!IIBB", x, server_y, dir_int, equipped_int)
         self._quic.send_stream_data(stream_id, b"move " + packed_data, end_stream=True)
         self.transmit()
 
@@ -432,10 +443,12 @@ class GameClient(QuicConnectionProtocol):
         self._quic.send_stream_data(stream_id, packet, end_stream=True)
         self.transmit()
 
-    def send_bullet(self, x, y, direction):
+    def send_bullet(self, x, y, direction, btype=0):
         stream_id = self._quic.get_next_available_stream_id()
         dir_int = {"up": 1, "left": 2, "down": 3, "right": 4}.get(direction, 4)
-        packed = struct.pack("!HHB", int(x), int(y), dir_int)
+        ZONE_HEIGHT = 1350 * 64
+        server_y = ZONE_HEIGHT - int(y)
+        packed = struct.pack("!IIBf", int(x), server_y, dir_int, float(btype))
         self._quic.send_stream_data(stream_id, b"bullet " + packed, end_stream=True)
         self.transmit()
 
@@ -561,6 +574,8 @@ class GameView(arcade.View):
 
         self.other_gun_sprites = {}
         self.other_gun_list = arcade.SpriteList()
+        self.other_shmulik_sprites = {}
+        self.other_shmulik_list = arcade.SpriteList()
 
         self.sword_equipped = False
         self.sword_textures = {
@@ -642,6 +657,10 @@ class GameView(arcade.View):
         self.ui_camera = arcade.camera.Camera2D()
         self.last_direction = "down"
 
+        self.fps_counter = 0
+        self.fps_timer = 0.0
+        self.current_fps = 0
+
         self.active_panel = None
         self.chat_panel_rect = {"left": 20, "bottom": 90, "width": 420, "height": 260}
         self.inventory_panel_rect = {"left": 470, "bottom": 90, "width": 360, "height": 260}
@@ -694,8 +713,11 @@ class GameView(arcade.View):
     def _get_chunk_key(self, world_x, world_y):
         TILE_SIZE = 16
         TILE_SCALE = 4
-        tile_x = int(world_x // (TILE_SIZE * TILE_SCALE))
-        tile_y = int(world_y // (TILE_SIZE * TILE_SCALE))
+        TILE_PIXEL_SIZE = TILE_SIZE * TILE_SCALE  # 64
+        MAP_HEIGHT_PIXELS = 1350 * TILE_PIXEL_SIZE  # 86400
+        tile_x = int(world_x // TILE_PIXEL_SIZE)
+        tmx_y = MAP_HEIGHT_PIXELS - world_y
+        tile_y = int(tmx_y // TILE_PIXEL_SIZE)
         chunk_x = int(tile_x // self.CHUNK_SIZE)
         chunk_y = int(tile_y // self.CHUNK_SIZE)
         return (chunk_x, chunk_y)
@@ -773,8 +795,9 @@ class GameView(arcade.View):
         self.chunk_sprites[chunk_key] = []
 
         for sprite_data in sprites:
+            MAP_HEIGHT_PIXELS = 1350 * TILE_PIXEL_SIZE
             x = sprite_data['x'] + TILE_PIXEL_SIZE // 2
-            y = sprite_data['y'] + TILE_PIXEL_SIZE // 2
+            y = MAP_HEIGHT_PIXELS - sprite_data['y'] - TILE_PIXEL_SIZE // 2
             texture_path = sprite_data['texture']
 
             if layer_name in ('obstacles', 'collitions'):
@@ -865,6 +888,7 @@ class GameView(arcade.View):
         self.monster_gun_list.draw()
         self.monster_sword_list.draw()
         self.other_gun_list.draw()
+        self.other_shmulik_list.draw()
         self.other_sword_list.draw()
         self.other_bullet_list.draw()
         self.bullet_list.draw()
@@ -896,6 +920,16 @@ class GameView(arcade.View):
         fps_t.y = self.window.height - 65
         fps_t.color = self.DARK_PINK
         fps_t.draw()
+
+        equipped_text = "None"
+        if self.gun_equipped:
+            equipped_text = "Gun"
+        elif self.sword_equipped:
+            equipped_text = "Sword"
+        elif self.shmulik_equipped:
+            equipped_text = "Shmulik"
+        arcade.draw_text(f"Equipped: {equipped_text}", 20, self.window.height - 100,
+                         arcade.color.WHITE, 14, bold=True)
 
         self.draw_bottom_buttons()
         nearby = any(
@@ -1359,7 +1393,7 @@ class GameView(arcade.View):
             bullet.change_x = bullet_speed
             bullet.angle = 0
         self.bullet_list.append(bullet)
-        self.protocol.send_bullet(self.gun_sprite.center_x, self.gun_sprite.center_y, self.last_direction)
+        self.protocol.send_bullet(self.gun_sprite.center_x, self.gun_sprite.center_y, self.last_direction, btype=0)
 
     def shoot_shmulik_bullet(self):
         bullet = arcade.Sprite("graphics/gun/shmulikBULLET.png", scale=0.15)
@@ -1379,7 +1413,7 @@ class GameView(arcade.View):
             bullet.change_x = bullet_speed
             bullet.angle = 0
         self.bullet_list.append(bullet)
-        self.protocol.send_bullet(self.shmulik_sprite.center_x, self.shmulik_sprite.center_y, self.last_direction)
+        self.protocol.send_bullet(self.shmulik_sprite.center_x, self.shmulik_sprite.center_y, self.last_direction, btype=1)
 
     def _sync_other_guns(self, players_positions):
         gun_offsets = {"up": (40, -10), "down": (-33, -40), "left": (-35, -16), "right": (35, -16)}
@@ -1413,6 +1447,33 @@ class GameView(arcade.View):
                 gun.scale = 0.3
             ox, oy = gun_offsets.get(direction, (0, 0))
             gun.position = (x + ox, y + oy)
+
+    def _sync_other_shmuliks(self, players_positions):
+        shmulik_offsets = {"up": (40, -10), "down": (-33, -40), "left": (-35, -16), "right": (35, -16)}
+        current_pids = {pid for _, (pid, x, y, d, equipped) in players_positions.items()}
+        for pid in list(self.other_shmulik_sprites.keys()):
+            if pid not in current_pids:
+                self.other_shmulik_list.remove(self.other_shmulik_sprites.pop(pid))
+        for key, (pid, x, y, direction, equipped) in players_positions.items():
+            if pid == player_id:
+                continue
+            if equipped != "shmulik":
+                if pid in self.other_shmulik_sprites:
+                    self.other_shmulik_list.remove(self.other_shmulik_sprites.pop(pid))
+                continue
+            if pid not in self.other_shmulik_sprites:
+                shmulik = arcade.Sprite(scale=0.15)
+                shmulik.texture = self.shmulik_textures["down"]
+                shmulik.width = 60
+                shmulik.height = 60
+                self.other_shmulik_sprites[pid] = shmulik
+                self.other_shmulik_list.append(shmulik)
+            shmulik = self.other_shmulik_sprites[pid]
+            shmulik.texture = self.shmulik_textures[direction]
+            shmulik.width = 60
+            shmulik.height = 60
+            ox, oy = shmulik_offsets.get(direction, (0, 0))
+            shmulik.position = (x + ox, y + oy)
 
     def _sync_other_swords(self, players_positions, sword_swings, delta_time=0.0):
         current_pids = {pid for _, (pid, x, y, d, equipped) in players_positions.items()}
@@ -1526,6 +1587,13 @@ class GameView(arcade.View):
     # UPDATE
     # ──────────────────────────────────────────────────────────────────────
     def on_update(self, delta_time: float) -> None:
+        self.fps_counter += 1
+        self.fps_timer += delta_time
+        if self.fps_timer >= 1.0:
+            self.current_fps = self.fps_counter
+            self.fps_counter = 0
+            self.fps_timer = 0.0
+
         # Check for HP updates from server
         if self.protocol.pending_hp is not None:
             self.guy_hp = self.protocol.pending_hp
@@ -1574,8 +1642,8 @@ class GameView(arcade.View):
             self.guy_sprite.change_y = (self.directions['up'] - self.directions['down']) * self.guy_speed
         else:
             (dx, dy) = self.handle_automove()
-            self.guy_sprite.change_x = dx * self.guy_speed
-            self.guy_sprite.change_y = dy * self.guy_speed
+            self.guy_sprite.change_x = dx * self.guy_speed * delta_time
+            self.guy_sprite.change_y = dy * self.guy_speed * delta_time
 
         self.collision_ig.update()
         self.guy_x, self.guy_y = self.guy_sprite.position
@@ -1683,6 +1751,7 @@ class GameView(arcade.View):
 
         self._sync_bullets(self.protocol.get_bullets())
         self._sync_other_guns(self.other_players_positions)
+        self._sync_other_shmuliks(self.other_players_positions)
         self._sync_other_swords(self.other_players_positions, self.protocol.get_sword_swings(), delta_time)
         self.camera.position = self.guy_x, self.guy_y
 

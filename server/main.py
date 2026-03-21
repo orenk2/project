@@ -11,6 +11,10 @@ from aioquic.asyncio import serve
 from aioquic.asyncio.protocol import QuicConnectionProtocol
 from aioquic.quic.configuration import QuicConfiguration
 from aioquic.quic.events import StreamDataReceived
+# ── Zone configuration (Bottom-Left) ──────────────────────────────────────────
+ZONE_X1, ZONE_X2 = 0, 153600
+ZONE_Y1, ZONE_Y2 = 0, 86400
+# ──────────────────────────────────────────────────────────────────────────────
 from aioquic.quic.events import ConnectionTerminated
 
 # ── Load Balancer ─────────────────────────────────────────────────────────────
@@ -36,8 +40,9 @@ sword_hits_processed = set()
 
 dropped_items = {}
 dropped_item_counter = 0
-LOOT_TABLE = [1, 2, 3, 4]  # item type ids that can drop from monsters
-ITEM_DESPAWN_TIME = 10     # seconds before an uncollected item disappears
+skill_cooldown_store = {}  # pid -> skill_cooldowns, persists across reconnect
+LOOT_TABLE = [1, 2, 3, 4]
+ITEM_DESPAWN_TIME = 30  # item type ids that can drop from monsters
 
 COOLDOWN_TIMES = {
     "speed_boost": 10.0,
@@ -48,17 +53,37 @@ COOLDOWN_TIMES = {
 MONSTER_BASE_HP = {"close": 15, "far": 10}
 
 monsters = {
-    -1: (1850, 2100, 5, 200, "close", 0, 15),
-    -2: (1550, 2000, 5, 130, "far", 0, 10),
+    -1: (76800, 43200, 5, 27, "close", 0, 15),
 }
+for i in range(-2, -26, -1):
+    _mx = random.randint(70000, 83600)
+    _my = random.randint(36200, 50200)
+    if i % 2 != 0:
+        monsters[i] = (_mx, _my, 5, random.randint(200, 220), "close", 0, 15)
+    else:
+        monsters[i] = (_mx, _my, 5, random.randint(180, 200), "far", 0, 10)
 
 monster_respawn_queue = []
 
 MONSTER_SPAWN_POSITIONS = {
-    -1: (1850, 2100, 225, "close"),
-    -2: (1550, 2000, 130, "far"),
+    -1: (76800, 43200, 27, "close"),
 }
+for i in range(-2, -26, -1):
+    _sx = random.randint(70000, 83600)
+    _sy = random.randint(36200, 50200)
+    if i % 2 != 0:
+        MONSTER_SPAWN_POSITIONS[i] = (_sx, _sy, random.randint(200, 220), "close")
+    else:
+        MONSTER_SPAWN_POSITIONS[i] = (_sx, _sy, random.randint(180, 200), "far")
 
+
+# ── Security constants ────────────────────────────────────────────────────────
+BULLET_RATE_LIMIT = 0.1        # minimum seconds between bullets per player
+SWORD_RATE_LIMIT = 0.4         # minimum seconds between sword swings per player
+PICKUP_RATE_LIMIT = 0.3        # minimum seconds between pickups per player
+CHAT_RATE_LIMIT = 1.0          # minimum seconds between chat messages per player
+VALID_ITEM_TYPES = {1, 2, 3, 4}  # only these item types are valid
+# ──────────────────────────────────────────────────────────────────────────────
 BULLET_DAMAGE = 5
 SWORD_DAMAGE = 6
 SWORD_HIT_W = 120
@@ -184,7 +209,7 @@ class Player:
         self.hp = 100
         self.direction = 3
         self.equipped = 0
-        self.inventory = [0, 0, 0, 0, 0]
+        self.inventory = [2, 0, 0, 0, 0]
         self.skill_cooldowns = {"speed_boost": 0, "life_boost": 0, "shield": 0}
         self.speed_boost_end = 0
         self.last_move_time = time.time()
@@ -265,9 +290,16 @@ class GameServer(QuicConnectionProtocol):
                 data = event.data
 
                 if data.startswith(b"chat"):
-                    header, length = struct.unpack("!4sH", data[:6])
-                    message = data[6:6 + length].decode("utf-8")
                     p = players.get(self)
+                    if not p or p.id is None:
+                        return
+                    now = time.time()
+                    if now - p.skill_cooldowns.get("_last_chat", 0) < CHAT_RATE_LIMIT:
+                        return
+                    p.skill_cooldowns["_last_chat"] = now
+                    header, length = struct.unpack("!4sH", data[:6])
+                    length = min(length, 200)
+                    message = data[6:6 + length].decode("utf-8", errors="ignore")
                     sender = (p.username if p and p.username else
                               (f"Player{p.id}" if p and p.id is not None else "Unknown"))
                     full_msg = f"{sender}: {message}"
@@ -301,6 +333,9 @@ class GameServer(QuicConnectionProtocol):
                         p.y = y
                         #p.inventory = inventory
                         p.username = username
+                        if new_id in skill_cooldown_store:
+                            p.skill_cooldowns = skill_cooldown_store[new_id]
+                        skill_cooldown_store[new_id] = p.skill_cooldowns
                         print(f"[LOGIN] Player {new_id} ({username}) logged in")
                         inv_str = "|".join(str(i) for i in p.inventory)
                         msg = f"login {got_in} {new_id} {p.hp} {p.x} {p.y} {inv_str}".encode()
@@ -363,7 +398,7 @@ class GameServer(QuicConnectionProtocol):
                     dt = current_time - p.last_move_time
                     p.last_move_time = current_time
 
-                    max_pixels_per_second = 3000 if current_time < p.speed_boost_end else 2200
+                    max_pixels_per_second = 1400 if current_time < p.speed_boost_end else 850
                     dynamic_limit = (max_pixels_per_second * dt) + 20
 
                     old_x, old_y = p.x, p.y
@@ -382,20 +417,27 @@ class GameServer(QuicConnectionProtocol):
                     p = players.get(self)
                     if not p or p.id is None:
                         return
-                    payload = data[7:]
-                    if len(payload) != 5:
+                    now = time.time()
+                    if now - p.skill_cooldowns.get("_last_bullet", 0) < BULLET_RATE_LIMIT:
                         return
-                    x, y, direction = struct.unpack("!HHB", payload)
+                    p.skill_cooldowns["_last_bullet"] = now
+                    payload = data[7:]
+                    if len(payload) != 13:
+                        return
+                    x, y, direction, btype = struct.unpack("!IIBf", payload)
                     global bullet_id_counter
                     bullet_id_counter += 1
-                    btype = 1 if p.equipped == 3 else 0
-                    lifetime = BULLET_LIFETIME_TICKS // 2 if btype == 1 else BULLET_LIFETIME_TICKS
-                    server_bullets[bullet_id_counter] = (p.id, x, y, direction, lifetime, btype)
+                    lifetime = BULLET_LIFETIME_TICKS // 2 if int(btype) == 1 else BULLET_LIFETIME_TICKS
+                    server_bullets[bullet_id_counter] = (p.id, x, y, direction, lifetime, int(btype))
 
                 elif data.startswith(b"sword "):
                     p = players.get(self)
                     if not p or p.id is None:
                         return
+                    now = time.time()
+                    if now - p.skill_cooldowns.get("_last_sword", 0) < SWORD_RATE_LIMIT:
+                        return
+                    p.skill_cooldowns["_last_sword"] = now
                     payload = data[6:]
                     if len(payload) != 1:
                         return
@@ -436,7 +478,7 @@ class GameServer(QuicConnectionProtocol):
                         p.inventory[slot] = 0
                         global dropped_item_counter
                         dropped_item_counter += 1
-                        dropped_items[dropped_item_counter] = (p.x, p.y, itype, time.time())
+                        dropped_items[dropped_item_counter] = (p.x, p.y, itype)
                         threading.Thread(target=remote_save_inventory, args=(p.id, p.inventory), daemon=True).start()
 
                 elif data.startswith(b"pickup "):
@@ -447,8 +489,14 @@ class GameServer(QuicConnectionProtocol):
                     p = players.get(self)
                     if not p or p.id is None:
                         return
+                    now = time.time()
+                    if now - p.skill_cooldowns.get("_last_pickup", 0) < PICKUP_RATE_LIMIT:
+                        return
+                    p.skill_cooldowns["_last_pickup"] = now
                     if item_id in dropped_items:
-                        ix, iy, itype, _ = dropped_items[item_id]
+                        ix, iy, itype = dropped_items[item_id]
+                        if itype not in VALID_ITEM_TYPES:
+                            return
                         dist = math.hypot(p.x - ix, p.y - iy)
                         if dist <= 100:
                             slot = p.add_item(itype)
@@ -469,11 +517,10 @@ class GameServer(QuicConnectionProtocol):
             return
         action, slot1, slot2_or_item = struct.unpack("!BBH", data)
         player = players.get(self)
-        if not player:
+        if not player or player.id is None:
             return
-        if action == 1:
-            player.add_item(slot2_or_item)
-        elif action == 2:
+        # action=1 (add item) is NOT allowed from client - items only come from server-side pickup
+        if action == 2:
             player.remove_item(slot1)
         elif action == 3:
             player.replace_item(slot1, slot2_or_item)
@@ -522,7 +569,7 @@ class GameServer(QuicConnectionProtocol):
                 dropped_item_counter += 1
                 offset_x = random.randint(-40, 40)
                 offset_y = random.randint(-40, 40)
-                dropped_items[dropped_item_counter] = (mx + offset_x, my + offset_y, random.choice(LOOT_TABLE), time.time())
+                dropped_items[dropped_item_counter] = (mx + offset_x, my + offset_y, random.choice(LOOT_TABLE))
             spawn = MONSTER_SPAWN_POSITIONS.get(mid)
             if spawn:
                 spawn_x, spawn_y, sp, mt = spawn
@@ -613,14 +660,6 @@ class GameServer(QuicConnectionProtocol):
             del server_sword_swings[sid]
 
     @staticmethod
-    def tick_dropped_items():
-        now = time.time()
-        expired = [iid for iid, (_, _, _, drop_time) in dropped_items.items()
-                   if now - drop_time > ITEM_DESPAWN_TIME]
-        for iid in expired:
-            del dropped_items[iid]
-
-    @staticmethod
     def tick_monster_respawns():
         now = time.time()
         to_respawn = [entry for entry in monster_respawn_queue if now >= entry[0]]
@@ -630,6 +669,14 @@ class GameServer(QuicConnectionProtocol):
             monsters[mid] = (spawn_x, spawn_y, 3, speed, mtype, 0, hp)
             monster_respawn_queue.remove(entry)
             print(f"[RESPAWN] Monster {mid} respawned")
+
+    @staticmethod
+    def tick_dropped_items():
+        now = time.time()
+        expired = [iid for iid, (_, _, _, drop_time) in dropped_items.items()
+                   if now - drop_time > ITEM_DESPAWN_TIME]
+        for iid in expired:
+            del dropped_items[iid]
 
     @staticmethod
     def handle_monster_attack(mid, mtype, mx, my, angle, mondir):
@@ -706,7 +753,7 @@ class GameServer(QuicConnectionProtocol):
 
         items_list = list(dropped_items.items())
         items_data = struct.pack("!H", len(items_list))
-        for iid, (x, y, itype, _) in items_list:
+        for iid, (x, y, itype) in items_list:
             items_data += struct.pack("!IiiH", iid, int(x), int(y), itype)
 
         return b"\x01" + player_data + bullet_data + sword_data + monster_data + items_data
@@ -733,8 +780,8 @@ async def main():
                 if connected_clients:
                     GameServer.tick_bullets()
                     GameServer.tick_sword_swings()
-                    GameServer.tick_dropped_items()
                     GameServer.tick_monster_respawns()
+                    GameServer.tick_dropped_items()
                     GameServer.update_monsters_pos(dt)
                     packet = GameServer.build_state_packet()
                     for client in connected_clients:
