@@ -26,7 +26,7 @@ except Exception:
 import arcade
 import asyncio
 import signal
-import threading
+
 try:
     if hasattr(signal, "SIGTRAP"):
         try:
@@ -606,26 +606,34 @@ class GameView(arcade.View):
         self.dropped_item_sprites = {}  # item_id -> Sprite
         self.chat = ""
         self.send_chat_msg = False
-        self.guy_speed = 300
+        self.guy_speed = 5
         self.directions = {"left": False, "right": False, "up": False, "down": False}
 
         self.auto_move = False
         self.auto_slide_dir = None
         self.auto_slide_timer = 0.0
 
-        sheet1 = arcade.load_spritesheet("graphics/guysheet1.png")
-        texture_list = sheet1.get_texture_grid(size=(128, 128), columns=4, count=16)
+        sheet1 = arcade.load_spritesheet("graphics/PlayerSheet.png")
+        texture_list = sheet1.get_texture_grid(size=(64, 64), columns=6, count=24)
         fd = 0.1
-        d_frames = [arcade.TextureKeyframe(texture_list[i], duration=int(fd * 1000)) for i in range(0, 4)]
-        l_frames = [arcade.TextureKeyframe(texture_list[i], duration=int(fd * 1000)) for i in range(4, 8)]
-        r_frames = [arcade.TextureKeyframe(texture_list[i], duration=int(fd * 1000)) for i in range(8, 12)]
-        u_frames = [arcade.TextureKeyframe(texture_list[i], duration=int(fd * 1000)) for i in range(12, 16)]
+        d_frames = [arcade.TextureKeyframe(texture_list[i], duration=int(fd * 1000)) for i in range(0, 6)]
+        l_frames = [arcade.TextureKeyframe(texture_list[i], duration=int(fd * 1000)) for i in range(6, 12)]
+        r_frames = [arcade.TextureKeyframe(texture_list[i], duration=int(fd * 1000)) for i in range(12, 18)]
+        u_frames = [arcade.TextureKeyframe(texture_list[i], duration=int(fd * 1000)) for i in range(18, 24)]
         self.dAnimation = arcade.TextureAnimation(d_frames)
         self.lAnimation = arcade.TextureAnimation(l_frames)
         self.rAnimation = arcade.TextureAnimation(r_frames)
         self.uAnimation = arcade.TextureAnimation(u_frames)
 
-        self.guy_sprite = arcade.TextureAnimationSprite(animation=self.dAnimation, scale=1)
+        orc_sheet = arcade.load_spritesheet("graphics/VampireSheet.png")
+        orc_textures = orc_sheet.get_texture_grid(size=(64, 64), columns=8, count=32)
+        mfd = 0.06
+        self.orc_dAnimation = arcade.TextureAnimation([arcade.TextureKeyframe(orc_textures[i], duration=int(mfd * 1000)) for i in range(0, 8)])
+        self.orc_uAnimation = arcade.TextureAnimation([arcade.TextureKeyframe(orc_textures[i], duration=int(mfd * 1000)) for i in range(8, 16)])
+        self.orc_lAnimation = arcade.TextureAnimation([arcade.TextureKeyframe(orc_textures[i], duration=int(mfd * 1000)) for i in range(16, 24)])
+        self.orc_rAnimation = arcade.TextureAnimation([arcade.TextureKeyframe(orc_textures[i], duration=int(mfd * 1000)) for i in range(24, 32)])
+
+        self.guy_sprite = arcade.TextureAnimationSprite(animation=self.dAnimation, scale=3)
         self.guy_sprite.position = self.guy_x, self.guy_y
         self.player_list.append(self.guy_sprite)
 
@@ -837,7 +845,7 @@ class GameView(arcade.View):
                 continue
             anim = self.anim_from_dir(direction)
             if pid not in self.other_sprites:
-                sprite = arcade.TextureAnimationSprite(animation=anim, scale=1)
+                sprite = arcade.TextureAnimationSprite(animation=anim, scale=3)
                 self.other_sprites[pid] = {"sprite": sprite, "animation": anim}
                 self.player_list.append(sprite)
             sprite_info = self.other_sprites[pid]
@@ -1227,15 +1235,11 @@ class GameView(arcade.View):
                 self.protocol.send_skill("life_boost")
         if symbol == arcade.key.KEY_2:
             if not self.is_speed_boosted and self.cooldowns["speed_boost"] <= 0:
-                self.protocol.send_skill("speed_boost")  # ← send FIRST
-                self.cooldowns["speed_boost"] = self.COOLDOWN_MAX["speed_boost"]
-                self.is_speed_boosted = True
+                self.guy_speed = 12
                 self.speed_boost_timer = 4.0
-
-                def apply_boost():
-                    self.guy_speed = 720  # ← delayed by 80ms
-
-                threading.Timer(0.08, apply_boost).start()
+                self.is_speed_boosted = True
+                self.cooldowns["speed_boost"] = self.COOLDOWN_MAX["speed_boost"]
+                self.protocol.send_skill("speed_boost")
         if symbol == arcade.key.KEY_3:
             if not self.shield_active and self.cooldowns["shield"] <= 0:
                 self.shield_active = True
@@ -1315,6 +1319,16 @@ class GameView(arcade.View):
             return self.uAnimation
         else:
             return self.dAnimation
+
+    def orc_anim_from_dir(self, direction):
+        if direction == "left":
+            return self.orc_lAnimation
+        elif direction == "right":
+            return self.orc_rAnimation
+        elif direction == "up":
+            return self.orc_uAnimation
+        else:
+            return self.orc_dAnimation
 
     def get_direction(self):
         if self.directions["left"]:
@@ -1540,13 +1554,13 @@ class GameView(arcade.View):
             self.monster_sword_swings.pop(mid, None)
         for mid, (x, y, direction, mtype) in self.monsters_pos.items():
             if mid not in self.monster_sprites:
-                sprite = arcade.TextureAnimationSprite(animation=self.anim_from_dir(direction), scale=1)
+                sprite = arcade.TextureAnimationSprite(animation=self.orc_anim_from_dir(direction), scale=3)
                 sprite.position = x, y
                 self.monster_sprites[mid] = sprite
                 self.monsters_list.append(sprite)
             else:
                 sprite = self.monster_sprites[mid]
-                anim = self.anim_from_dir(direction)
+                anim = self.orc_anim_from_dir(direction)
                 if sprite.animation != anim:
                     sprite.animation = anim
                 sprite.position = x, y
@@ -1554,18 +1568,16 @@ class GameView(arcade.View):
         self._sync_monster_weapons(delta_time)
 
         if not self.auto_move:
-            self.guy_sprite.change_x = (self.directions['right'] - self.directions[
-                'left']) * self.guy_speed * delta_time
-            self.guy_sprite.change_y = (self.directions['up'] - self.directions['down']) * self.guy_speed * delta_time
+            self.guy_sprite.change_x = (self.directions['right'] - self.directions['left']) * self.guy_speed
+            self.guy_sprite.change_y = (self.directions['up'] - self.directions['down']) * self.guy_speed
         else:
             (dx, dy) = self.handle_automove()
-            self.guy_sprite.change_x = dx * self.guy_speed * delta_time
-            self.guy_sprite.change_y = dy * self.guy_speed * delta_time
+            self.guy_sprite.change_x = dx * self.guy_speed
+            self.guy_sprite.change_y = dy * self.guy_speed
 
         self.collision_ig.update()
         self.guy_x, self.guy_y = self.guy_sprite.position
-        if not hasattr(self, "_last_chunk_x") or math.hypot(self.guy_x - self._last_chunk_x,
-                                                            self.guy_y - self._last_chunk_y) > 64:
+        if not hasattr(self, "_last_chunk_x") or math.hypot(self.guy_x - self._last_chunk_x, self.guy_y - self._last_chunk_y) > 64:
             self._load_visible_chunks()
             self._last_chunk_x = self.guy_x
             self._last_chunk_y = self.guy_y
@@ -1613,8 +1625,9 @@ class GameView(arcade.View):
                         self.guy_sprite.animation = anim
                     break
         else:
-            self.guy_sprite.current_frame = 0
-            self.guy_sprite.animation = self.anim_from_dir(self.last_direction)
+            anim = self.anim_from_dir(self.last_direction)
+            self.guy_sprite.animation = anim
+            self.guy_sprite.texture = anim.keyframes[2].texture
 
         self.bullet_list.update()
         for bullet in list(self.bullet_list):
@@ -1644,8 +1657,7 @@ class GameView(arcade.View):
                     self.sword_swinging = False
             else:
                 self.sword_swing_progress = 0.0
-            self._position_sword_sprite(self.sword_sprite, self.guy_x, self.guy_y, self.last_direction,
-                                        self.sword_swing_progress)
+            self._position_sword_sprite(self.sword_sprite, self.guy_x, self.guy_y, self.last_direction, self.sword_swing_progress)
 
         if self.shield_active:
             self.shield_timer -= delta_time
@@ -1655,7 +1667,7 @@ class GameView(arcade.View):
         if self.speed_boost_timer > 0:
             self.speed_boost_timer -= delta_time
             if self.speed_boost_timer <= 0:
-                self.guy_speed = 300
+                self.guy_speed = 5
                 self.is_speed_boosted = False
 
         if self.auto_slide_timer > 0:
