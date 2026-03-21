@@ -232,7 +232,6 @@ def handle_player_position(pid, x, y, reporting_port):
 
                 if current_time - last_authority >= AUTHORITY_COOLDOWN:
                     if pid in player_mirror and player_mirror[pid] == core_port:
-                        send_drop_to_server(pid, core_port)
                         del player_mirror[pid]
                         if pid in player_mirror_exit_ticks:
                             del player_mirror_exit_ticks[pid]
