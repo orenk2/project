@@ -1,5 +1,14 @@
 # Fix macOS crash when switching windows
 import os
+import sys
+
+if sys.platform == "win32":
+    import ctypes
+
+    try:
+        ctypes.windll.winmm.timeBeginPeriod(1)
+    except Exception:
+        pass
 
 try:
     os.environ["NSDocumentRevisionsDebugMode"] = "NO"
@@ -635,19 +644,33 @@ class GameView(arcade.View):
         self.auto_slide_dir = None
         self.auto_slide_timer = 0.0
 
-        sheet1 = arcade.load_spritesheet("graphics/guysheet1.png")
-        texture_list = sheet1.get_texture_grid(size=(128, 128), columns=4, count=16)
+        # Player sprite sheet (their version - PlayerSheet.png)
+        sheet1 = arcade.load_spritesheet("graphics/PlayerSheet.png")
+        texture_list = sheet1.get_texture_grid(size=(64, 64), columns=6, count=24)
         fd = 0.1
-        d_frames = [arcade.TextureKeyframe(texture_list[i], duration=int(fd * 1000)) for i in range(0, 4)]
-        l_frames = [arcade.TextureKeyframe(texture_list[i], duration=int(fd * 1000)) for i in range(4, 8)]
-        r_frames = [arcade.TextureKeyframe(texture_list[i], duration=int(fd * 1000)) for i in range(8, 12)]
-        u_frames = [arcade.TextureKeyframe(texture_list[i], duration=int(fd * 1000)) for i in range(12, 16)]
+        d_frames = [arcade.TextureKeyframe(texture_list[i], duration=int(fd * 1000)) for i in range(0, 6)]
+        l_frames = [arcade.TextureKeyframe(texture_list[i], duration=int(fd * 1000)) for i in range(6, 12)]
+        r_frames = [arcade.TextureKeyframe(texture_list[i], duration=int(fd * 1000)) for i in range(12, 18)]
+        u_frames = [arcade.TextureKeyframe(texture_list[i], duration=int(fd * 1000)) for i in range(18, 24)]
         self.dAnimation = arcade.TextureAnimation(d_frames)
         self.lAnimation = arcade.TextureAnimation(l_frames)
         self.rAnimation = arcade.TextureAnimation(r_frames)
         self.uAnimation = arcade.TextureAnimation(u_frames)
 
-        self.guy_sprite = arcade.TextureAnimationSprite(animation=self.dAnimation, scale=1)
+        # Monster/Orc sprite sheet (their version - VampireSheet.png)
+        orc_sheet = arcade.load_spritesheet("graphics/VampireSheet.png")
+        orc_textures = orc_sheet.get_texture_grid(size=(64, 64), columns=8, count=32)
+        mfd = 0.06
+        self.orc_dAnimation = arcade.TextureAnimation(
+            [arcade.TextureKeyframe(orc_textures[i], duration=int(mfd * 1000)) for i in range(0, 8)])
+        self.orc_uAnimation = arcade.TextureAnimation(
+            [arcade.TextureKeyframe(orc_textures[i], duration=int(mfd * 1000)) for i in range(8, 16)])
+        self.orc_lAnimation = arcade.TextureAnimation(
+            [arcade.TextureKeyframe(orc_textures[i], duration=int(mfd * 1000)) for i in range(16, 24)])
+        self.orc_rAnimation = arcade.TextureAnimation(
+            [arcade.TextureKeyframe(orc_textures[i], duration=int(mfd * 1000)) for i in range(24, 32)])
+
+        self.guy_sprite = arcade.TextureAnimationSprite(animation=self.dAnimation, scale=3)
         self.guy_sprite.position = self.guy_x, self.guy_y
         self.player_list.append(self.guy_sprite)
 
@@ -705,7 +728,8 @@ class GameView(arcade.View):
             "server_fps": arcade.Text("", 0, 0, self.DARK_PINK, 18),
         }
 
-        self._load_visible_chunks()
+        # Load initial chunks (their optimization - load more at start)
+        self._load_visible_chunks(max_per_call=999)
 
     # ──────────────────────────────────────────────────────────────────────
     # CLIENT-SIDE CHUNK LOADING
@@ -745,7 +769,7 @@ class GameView(arcade.View):
                     self.dropped_item_list.append(sp)
                     self.dropped_item_sprites[iid] = sp
 
-    def _load_visible_chunks(self):
+    def _load_visible_chunks(self, max_per_call=3):
         cx, cy = self._get_chunk_key(self.guy_x, self.guy_y)
         should_be_loaded = set()
 
@@ -756,15 +780,29 @@ class GameView(arcade.View):
                 for layer_name in self.tmx_parser.layers.keys():
                     chunk_key = (chunk_x, chunk_y, layer_name)
                     should_be_loaded.add(chunk_key)
-                    if chunk_key not in self.loaded_chunks:
-                        self._load_chunk(chunk_x, chunk_y, layer_name)
-                        self.loaded_chunks.add(chunk_key)
+
+        # Load only a few new chunks per call to avoid frame spikes (their optimization)
+        loaded_count = 0
+        physics_dirty = False
+        for chunk_key in should_be_loaded:
+            if chunk_key not in self.loaded_chunks:
+                cx_k, cy_k, layer_name = chunk_key
+                self._load_chunk(cx_k, cy_k, layer_name)
+                self.loaded_chunks.add(chunk_key)
+                loaded_count += 1
+                if layer_name in ('obstacles', 'collitions'):
+                    physics_dirty = True
+                if loaded_count >= max_per_call:
+                    break
 
         chunks_to_unload = self.loaded_chunks - should_be_loaded
         if chunks_to_unload:
             for chunk_key in chunks_to_unload:
                 self._unload_chunk(chunk_key)
                 self.loaded_chunks.discard(chunk_key)
+            physics_dirty = True
+
+        if physics_dirty:
             self.collision_ig = arcade.PhysicsEngineSimple(self.guy_sprite, walls=self.sprite_list_obstacles)
 
     def _unload_chunk(self, chunk_key):
@@ -825,8 +863,6 @@ class GameView(arcade.View):
                     )
                 except Exception as e:
                     import traceback
-                    print(f"[PIL CROP ERROR] {texture_path} at ({tile_x},{tile_y}): {e}")
-                    traceback.print_exc()
                     continue
 
             # Create sprite with the cached texture
@@ -879,7 +915,7 @@ class GameView(arcade.View):
             return
 
         self.sprite_list_ground.draw()
-        self.sprite_list_obstacles.draw()  # This draws trees, houses, walls!
+        self.sprite_list_obstacles.draw()
 
         self.dropped_item_list.draw()
 
@@ -889,7 +925,7 @@ class GameView(arcade.View):
                 continue
             anim = self.anim_from_dir(direction)
             if pid not in self.other_sprites:
-                sprite = arcade.TextureAnimationSprite(animation=anim, scale=1)
+                sprite = arcade.TextureAnimationSprite(animation=anim, scale=3)
                 self.other_sprites[pid] = {"sprite": sprite, "animation": anim}
                 self.player_list.append(sprite)
             sprite_info = self.other_sprites[pid]
@@ -943,7 +979,7 @@ class GameView(arcade.View):
         fps_t.color = self.DARK_PINK
         fps_t.draw()
 
-        # Draw equipped weapon indicator
+        # Draw equipped weapon indicator (their addition)
         equipped_text = "None"
         if self.gun_equipped:
             equipped_text = "Gun"
@@ -1389,6 +1425,16 @@ class GameView(arcade.View):
         else:
             return self.dAnimation
 
+    def orc_anim_from_dir(self, direction):
+        if direction == "left":
+            return self.orc_lAnimation
+        elif direction == "right":
+            return self.orc_rAnimation
+        elif direction == "up":
+            return self.orc_uAnimation
+        else:
+            return self.orc_dAnimation
+
     def get_direction(self):
         if self.directions["left"]:
             return "left"
@@ -1440,7 +1486,8 @@ class GameView(arcade.View):
             bullet.angle = 0
         self.bullet_list.append(bullet)
         # Send bullet with type 1 (shmulik)
-        self.protocol.send_bullet(self.shmulik_sprite.center_x, self.shmulik_sprite.center_y, self.last_direction, btype=1)
+        self.protocol.send_bullet(self.shmulik_sprite.center_x, self.shmulik_sprite.center_y, self.last_direction,
+                                  btype=1)
 
     def _sync_other_guns(self, players_positions):
         gun_offsets = {"up": (40, -10), "down": (-33, -40), "left": (-35, -16), "right": (35, -16)}
@@ -1527,7 +1574,9 @@ class GameView(arcade.View):
     def _sync_bullets(self, server_bullets):
         current_ids = set(server_bullets.keys())
         for bid in set(self.other_bullet_sprites) - current_ids:
-            self.other_bullet_list.remove(self.other_bullet_sprites.pop(bid))
+            sprite = self.other_bullet_sprites.pop(bid)
+            sprite.remove_from_sprite_lists()
+            del sprite
         for bid, (pid, x, y, direction, btype) in server_bullets.items():
             if pid == player_id:
                 continue
@@ -1640,13 +1689,13 @@ class GameView(arcade.View):
             self.monster_sword_swings.pop(mid, None)
         for mid, (x, y, direction, mtype) in self.monsters_pos.items():
             if mid not in self.monster_sprites:
-                sprite = arcade.TextureAnimationSprite(animation=self.anim_from_dir(direction), scale=1)
+                sprite = arcade.TextureAnimationSprite(animation=self.orc_anim_from_dir(direction), scale=3)
                 sprite.position = x, y
                 self.monster_sprites[mid] = sprite
                 self.monsters_list.append(sprite)
             else:
                 sprite = self.monster_sprites[mid]
-                anim = self.anim_from_dir(direction)
+                anim = self.orc_anim_from_dir(direction)
                 if sprite.animation != anim:
                     sprite.animation = anim
                 sprite.position = x, y
@@ -1663,7 +1712,14 @@ class GameView(arcade.View):
 
         self.collision_ig.update()
         self.guy_x, self.guy_y = self.guy_sprite.position
-        self._load_visible_chunks()
+
+        # Memory leak fix - only load chunks when player has moved significantly
+        if not hasattr(self, "_last_chunk_x") or math.hypot(self.guy_x - self._last_chunk_x,
+                                                            self.guy_y - self._last_chunk_y) > 64:
+            self._load_visible_chunks()
+            self._last_chunk_x = self.guy_x
+            self._last_chunk_y = self.guy_y
+
         self.guy_sprite.update_animation(delta_time)
 
         MOVING_GRACE = 0.12
@@ -1708,8 +1764,10 @@ class GameView(arcade.View):
                         self.guy_sprite.animation = anim
                     break
         else:
-            self.guy_sprite.current_frame = 0
-            self.guy_sprite.animation = self.anim_from_dir(self.last_direction)
+            # Their version - use frame 2 instead of frame 0 when stopped
+            anim = self.anim_from_dir(self.last_direction)
+            self.guy_sprite.animation = anim
+            self.guy_sprite.texture = anim.keyframes[2].texture
 
         self.bullet_list.update()
         for bullet in list(self.bullet_list):
@@ -1913,7 +1971,8 @@ async def main():
         except tk.TclError:
             pass
 
-        window = arcade.Window(title="הפועל זונה", fullscreen=False)
+        window = arcade.Window(title="הפועל זונה", fullscreen=False, vsync=False)
+        window.set_vsync(False)
         game_view = GameView(protocol)
         protocol.game_view = game_view
         window.show_view(game_view)
@@ -1935,7 +1994,11 @@ async def main():
             if current_protocol.inbox_chat:
                 game_view.chat_lines.extend(current_protocol.inbox_chat)
                 current_protocol.inbox_chat.clear()
+                # Their chat limiting optimization
+                if len(game_view.chat_lines) > 100:
+                    game_view.chat_lines = game_view.chat_lines[-100:]
 
+            window.switch_to()
             window.clear()
             game_view.on_draw()
             window.flip()
@@ -1946,8 +2009,8 @@ async def main():
                 direction = game_view.get_direction()
                 # FIXED: Include shmulik in equipped determination
                 equipped = ("gun" if game_view.gun_equipped else
-                           ("shmulik" if game_view.shmulik_equipped else
-                            ("sword" if game_view.sword_equipped else False)))
+                            ("shmulik" if game_view.shmulik_equipped else
+                             ("sword" if game_view.sword_equipped else False)))
                 current_protocol.send_coordinates(
                     game_view.guy_sprite.center_x,
                     game_view.guy_sprite.center_y,
@@ -1961,7 +2024,11 @@ async def main():
                 game_view.send_chat_msg = False
 
             elapsed = time.perf_counter() - now
-            await asyncio.sleep(max(1 / 60 - elapsed, 0.004))
+            remaining = 1 / 60 - elapsed
+            if sys.platform == "win32":
+                await asyncio.sleep(max(remaining, 0))
+            else:
+                await asyncio.sleep(max(remaining, 0))
 
 
 if __name__ == "__main__":
