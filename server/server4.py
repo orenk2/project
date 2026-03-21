@@ -17,12 +17,13 @@ from aioquic.quic.events import ConnectionTerminated
 lb_socket = None
 lb_db_socket = None
 lb_db_lock = threading.Lock()
-SERVER_PORT = 9996
+SERVER_PORT = 10002
 # ──────────────────────────────────────────────────────────────────────────────
 
-# ── Zone configuration ────────────────────────────────────────────────────────
+# ── Zone configuration (Top-Right) ────────────────────────────────────────────
 ZONE_X1, ZONE_X2 = 153600, 307200
 ZONE_Y1, ZONE_Y2 = 86400, 172800
+print(f"[ZONE] Top-Right: X({ZONE_X1}-{ZONE_X2}), Y({ZONE_Y1}-{ZONE_Y2})")
 # ──────────────────────────────────────────────────────────────────────────────
 
 # ── FPS / timing constants ────────────────────────────────────────────────────
@@ -52,20 +53,20 @@ COOLDOWN_TIMES = {
 
 MONSTER_BASE_HP = {"close": 15, "far": 10}
 
-# ── MONSTERS (LOCAL SPAWNING - Your exact pattern) ───────────────────────────
+# ── MONSTERS (LOCAL SPAWNING - IDs -1 to -25) ────────────────────────────────
 monsters = {
-    -76: (230400, 129600, 5, 27, "close", 0, 15),  # mid: (x, y, dir, speed, type, last_attack, hp)
+    -1: (230400, 129600, 5, 27, "close", 0, 15),
 }
-for i in range(-77, -101, -1):
-    mx = random.randint(223400, 237400)
+for i in range(-2, -26, -1):
+    mx = random.randint(223600, 237200)
     my = random.randint(122600, 136600)
     mdir = 5
     la = 0
-    if i % 2 != 0:  # close monster
+    if i % 2 != 0:
         mtype = "close"
         speed = random.randint(200, 220)
         hp = 15
-    else:  # far monster
+    else:
         mtype = "far"
         speed = random.randint(180, 200)
         hp = 10
@@ -78,11 +79,10 @@ monster_respawn_queue = []
 MONSTER_RESPAWN_DELAY = 5.0
 
 MONSTER_SPAWN_POSITIONS = {
-    -76: (230400, 129600, 27, "close"),
+    -1: (230400, 129600, 27, "close"),
 }
-for i in range(-77, -101, -1):
-    # Store spawn positions for respawning
-    spawn_x = random.randint(223400, 237400)
+for i in range(-2, -26, -1):
+    spawn_x = random.randint(223600, 237200)
     spawn_y = random.randint(122600, 136600)
     if i % 2 != 0:
         MONSTER_SPAWN_POSITIONS[i] = (spawn_x, spawn_y, random.randint(200, 220), "close")
@@ -165,13 +165,13 @@ def remote_load_hp(player_id):
 def get_sword_hit_box(sx, sy, direction):
     hw = SWORD_HIT_W // 2
     hh = SWORD_HIT_H // 2
-    if direction == 1:   # up
+    if direction == 1:
         return sx - hh, sx + hh, sy, sy + SWORD_HIT_W
-    elif direction == 3: # down
+    elif direction == 3:
         return sx - hh, sx + hh, sy - SWORD_HIT_W, sy
-    elif direction == 2: # left
+    elif direction == 2:
         return sx - SWORD_HIT_W, sx, sy - hh, sy + hh
-    elif direction == 4: # right
+    elif direction == 4:
         return sx, sx + SWORD_HIT_W, sy - hh, sy + hh
     return sx - hw, sx + hw, sy - hh, sy + hh
 
@@ -214,7 +214,7 @@ class Player:
         self.hp = 100
         self.direction = 3
         self.equipped = 0
-        self.inventory = [0, 0, 0, 0, 0]  # Start with shield
+        self.inventory = [0, 0, 0, 0, 0]
         self.skill_cooldowns = {"speed_boost": 0, "life_boost": 0, "shield": 0}
         self.speed_boost_end = 0
         self.last_move_time = time.time()
@@ -329,7 +329,6 @@ class GameServer(QuicConnectionProtocol):
                         p.hp = int(hp)
                         p.x = x
                         p.y = y
-                        # Keep starting inventory with shield
                         # p.inventory = inventory
                         p.username = username
                         print(f"[LOGIN] Player {new_id} ({username}) logged in")
@@ -414,14 +413,17 @@ class GameServer(QuicConnectionProtocol):
                     if not p or p.id is None:
                         return
                     payload = data[7:]
-                    if len(payload) != 5:
+                    # FIXED: Now expecting 13 bytes (IIBf) instead of 5 bytes (HHB)
+                    if len(payload) != 13:
+                        print(f"[BULLET] Invalid packet length: {len(payload)} (expected 13)")
                         return
-                    x, y, direction = struct.unpack("!HHB", payload)
+                    x, y, direction, btype = struct.unpack("!IIBf", payload)
                     global bullet_id_counter
                     bullet_id_counter += 1
-                    btype = 1 if p.equipped == 3 else 0
-                    lifetime = BULLET_LIFETIME_TICKS // 2 if btype == 1 else BULLET_LIFETIME_TICKS
-                    server_bullets[bullet_id_counter] = (p.id, x, y, direction, lifetime, btype)
+                    # Use btype from client instead of deriving from equipped
+                    lifetime = BULLET_LIFETIME_TICKS // 2 if int(btype) == 1 else BULLET_LIFETIME_TICKS
+                    server_bullets[bullet_id_counter] = (p.id, x, y, direction, lifetime, int(btype))
+                    print(f"[BULLET] Player {p.id} shot bullet at ({x},{y}) dir={direction} type={int(btype)}")
 
                 elif data.startswith(b"sword "):
                     p = players.get(self)
@@ -547,7 +549,6 @@ class GameServer(QuicConnectionProtocol):
         hp = max(0, hp - amount)
         if hp <= 0:
             del monsters[mid]
-            # Drop 2 items
             num_drops = 2
             for _ in range(num_drops):
                 global dropped_item_counter
@@ -555,7 +556,6 @@ class GameServer(QuicConnectionProtocol):
                 offset_x = random.randint(-40, 40)
                 offset_y = random.randint(-40, 40)
                 dropped_items[dropped_item_counter] = (mx + offset_x, my + offset_y, random.choice(LOOT_TABLE), time.time())
-            # Queue respawn
             spawn = MONSTER_SPAWN_POSITIONS.get(mid)
             if spawn:
                 spawn_x, spawn_y, sp, mt = spawn
@@ -572,14 +572,17 @@ class GameServer(QuicConnectionProtocol):
 
         for bid, (shooter_id, x, y, direction, ticks, btype) in list(server_bullets.items()):
             if shooter_id >= 0:
+                # FIXED: Flip Y direction for TMX coordinates
+                # In TMX: Y=0 is top, Y increases downward
+                # direction 1 (up) means Y should decrease, direction 3 (down) means Y should increase
                 if direction == 1:
-                    y += speed
+                    y -= speed  # up = decrease Y in TMX
                 elif direction == 2:
-                    x -= speed
+                    x -= speed  # left
                 elif direction == 3:
-                    y -= speed
+                    y += speed  # down = increase Y in TMX
                 elif direction == 4:
-                    x += speed
+                    x += speed  # right
             else:
                 angle = math.radians(direction)
                 x += speed * math.cos(angle)

@@ -279,6 +279,7 @@ class GameClient(QuicConnectionProtocol):
                 print(msg)
 
     def _parse_state_packet(self, data: bytes):
+        ZONE_HEIGHT = 1350 * 64
         DIR = {1: "up", 2: "left", 3: "down", 4: "right"}
         EQUIP = {0: None, 1: "gun", 2: "sword", 3: "shmulik"}
         offset = 1
@@ -289,7 +290,7 @@ class GameClient(QuicConnectionProtocol):
         for _ in range(player_count):
             pid, x, y, direction, equipped = struct.unpack_from("!IIIBB", data, offset)
             offset += 14
-            new_positions[pid] = (pid, x, y, DIR.get(direction, "down"), EQUIP.get(equipped))
+            new_positions[pid] = (pid, x, ZONE_HEIGHT - y, DIR.get(direction, "down"), EQUIP.get(equipped))
         self.players_positions = new_positions
         self.players = list(new_positions.keys())
 
@@ -299,7 +300,7 @@ class GameClient(QuicConnectionProtocol):
         for _ in range(bullet_count):
             bid, pid, x, y, direction, btype = struct.unpack_from("!iiiiff", data, offset)
             offset += 24
-            new_bullets[bid] = (pid, x, y, direction, btype)
+            new_bullets[bid] = (pid, x, ZONE_HEIGHT - y, direction, btype)
         self.server_bullets = new_bullets
 
         sword_count = struct.unpack_from("!H", data, offset)[0]
@@ -317,7 +318,7 @@ class GameClient(QuicConnectionProtocol):
         for _ in range(monster_count):
             mid, x, y, direction, mtype = struct.unpack_from("!iffBB", data, offset)
             offset += 14
-            new_monsters[mid] = (x, y, DIR.get(direction, "down"), mtype)
+            new_monsters[mid] = (x, ZONE_HEIGHT - y, DIR.get(direction, "down"), mtype)
         self.monsters_pos = new_monsters
 
         if offset < len(data):
@@ -327,7 +328,7 @@ class GameClient(QuicConnectionProtocol):
             for _ in range(item_count):
                 iid, ix, iy, itype = struct.unpack_from("!IiiH", data, offset)
                 offset += 14
-                new_dropped[iid] = (ix, iy, itype)
+                new_dropped[iid] = (ix, ZONE_HEIGHT - iy, itype)
             self.dropped_items = new_dropped
 
     async def add_mirror(self, port):
@@ -364,7 +365,8 @@ class GameClient(QuicConnectionProtocol):
             current_y = self.game_view.guy_y
             current_direction = self.game_view.last_direction
             current_equipped = "gun" if self.game_view.gun_equipped else (
-                "sword" if self.game_view.sword_equipped else False)
+                "shmulik" if self.game_view.shmulik_equipped else (
+                    "sword" if self.game_view.sword_equipped else False))
 
             self.game_view.protocol = protocol
             protocol.game_view = self.game_view
@@ -395,7 +397,15 @@ class GameClient(QuicConnectionProtocol):
     def send_coordinates(self, x, y, direction, equipped):
         stream_id = self._quic.get_next_available_stream_id()
         dir_int = {"up": 1, "left": 2, "down": 3, "right": 4}.get(direction, 4)
-        equipped_int = 2 if equipped == "sword" else (1 if equipped else 0)
+        # Properly encode equipped: 0=None, 1=gun, 2=sword, 3=shmulik
+        if equipped == "sword":
+            equipped_int = 2
+        elif equipped == "shmulik":
+            equipped_int = 3
+        elif equipped == "gun":
+            equipped_int = 1
+        else:
+            equipped_int = 0
         WORLD_WIDTH = 4800 * 16 * 4
         WORLD_HEIGHT = 2700 * 16 * 4
         ZONE_HEIGHT = 1350 * 64  # 86400 - convert Arcade Y back to TMX Y
@@ -427,10 +437,15 @@ class GameClient(QuicConnectionProtocol):
         self._quic.send_stream_data(stream_id, packet, end_stream=True)
         self.transmit()
 
-    def send_bullet(self, x, y, direction):
+    def send_bullet(self, x, y, direction, btype=0):
         stream_id = self._quic.get_next_available_stream_id()
         dir_int = {"up": 1, "left": 2, "down": 3, "right": 4}.get(direction, 4)
-        packed = struct.pack("!HHB", int(x), int(y), dir_int)
+        # Convert Arcade Y to server Y before sending
+        ZONE_HEIGHT = 1350 * 64
+        server_y = ZONE_HEIGHT - int(y)
+        # Fixed: Use I (unsigned int, 4 bytes) instead of H (unsigned short, 2 bytes)
+        # because coordinates can exceed 65535
+        packed = struct.pack("!IIBf", int(x), server_y, dir_int, float(btype))
         self._quic.send_stream_data(stream_id, b"bullet " + packed, end_stream=True)
         self.transmit()
 
@@ -803,7 +818,6 @@ class GameView(arcade.View):
                         name=cache_key,
                         image=cropped
                     )
-                    print(f"[TILE LOADED] {cache_key}")
                 except Exception as e:
                     import traceback
                     print(f"[PIL CROP ERROR] {texture_path} at ({tile_x},{tile_y}): {e}")
@@ -1395,7 +1409,8 @@ class GameView(arcade.View):
             bullet.change_x = bullet_speed
             bullet.angle = 0
         self.bullet_list.append(bullet)
-        self.protocol.send_bullet(self.gun_sprite.center_x, self.gun_sprite.center_y, self.last_direction)
+        # Send bullet with type 0 (normal gun)
+        self.protocol.send_bullet(self.gun_sprite.center_x, self.gun_sprite.center_y, self.last_direction, btype=0)
 
     def shoot_shmulik_bullet(self):
         bullet = arcade.Sprite("graphics/gun/shmulikBULLET.png", scale=0.15)
@@ -1415,7 +1430,8 @@ class GameView(arcade.View):
             bullet.change_x = bullet_speed
             bullet.angle = 0
         self.bullet_list.append(bullet)
-        self.protocol.send_bullet(self.shmulik_sprite.center_x, self.shmulik_sprite.center_y, self.last_direction)
+        # Send bullet with type 1 (shmulik)
+        self.protocol.send_bullet(self.shmulik_sprite.center_x, self.shmulik_sprite.center_y, self.last_direction, btype=1)
 
     def _sync_other_guns(self, players_positions):
         gun_offsets = {"up": (40, -10), "down": (-33, -40), "left": (-35, -16), "right": (35, -16)}
@@ -1919,7 +1935,10 @@ async def main():
             moving = any(game_view.directions.values())
             if net_timer >= 0.05 and moving and not game_view.died:
                 direction = game_view.get_direction()
-                equipped = "gun" if game_view.gun_equipped else ("sword" if game_view.sword_equipped else False)
+                # FIXED: Include shmulik in equipped determination
+                equipped = ("gun" if game_view.gun_equipped else
+                           ("shmulik" if game_view.shmulik_equipped else
+                            ("sword" if game_view.sword_equipped else False)))
                 current_protocol.send_coordinates(
                     game_view.guy_sprite.center_x,
                     game_view.guy_sprite.center_y,

@@ -17,12 +17,13 @@ from aioquic.quic.events import ConnectionTerminated
 lb_socket = None
 lb_db_socket = None
 lb_db_lock = threading.Lock()
-SERVER_PORT = 9997
+SERVER_PORT = 10001
 # ──────────────────────────────────────────────────────────────────────────────
 
-# ── Zone configuration (Top-Left) ──────────────────────────────────────────
+# ── Zone configuration (Top-Left) ─────────────────────────────────────────────
 ZONE_X1, ZONE_X2 = 0, 153600
 ZONE_Y1, ZONE_Y2 = 86400, 172800
+print(f"[ZONE] Top-Left: X({ZONE_X1}-{ZONE_X2}), Y({ZONE_Y1}-{ZONE_Y2})")
 # ──────────────────────────────────────────────────────────────────────────────
 
 # ── FPS / timing constants ────────────────────────────────────────────────────
@@ -52,11 +53,11 @@ COOLDOWN_TIMES = {
 
 MONSTER_BASE_HP = {"close": 15, "far": 10}
 
-# ── MONSTERS (LOCAL SPAWNING - IDs -51 to -76) ────────────────────────────────
+# ── MONSTERS (LOCAL SPAWNING - IDs -1 to -25) ────────────────────────────────
 monsters = {
-    -51: (76800, 129600, 5, 27, "close", 0, 15),
+    -1: (76800, 129600, 5, 27, "close", 0, 15),
 }
-for i in range(-52, -76, -1):
+for i in range(-2, -26, -1):
     mx = random.randint(70000, 83600)
     my = random.randint(122600, 136600)
     mdir = 5
@@ -78,11 +79,11 @@ monster_respawn_queue = []
 MONSTER_RESPAWN_DELAY = 5.0
 
 MONSTER_SPAWN_POSITIONS = {
-    -51: (76800, 129600, 27, "close"),
+    -1: (76800, 129600, 27, "close"),
 }
-for i in range(-52, -76, -1):
+for i in range(-2, -26, -1):
     spawn_x = random.randint(70000, 83600)
-    spawn_y = random.randint(36200, 50200)
+    spawn_y = random.randint(122600, 136600)
     if i % 2 != 0:
         MONSTER_SPAWN_POSITIONS[i] = (spawn_x, spawn_y, random.randint(200, 220), "close")
     else:
@@ -412,14 +413,17 @@ class GameServer(QuicConnectionProtocol):
                     if not p or p.id is None:
                         return
                     payload = data[7:]
-                    if len(payload) != 5:
+                    # FIXED: Now expecting 13 bytes (IIBf) instead of 5 bytes (HHB)
+                    if len(payload) != 13:
+                        print(f"[BULLET] Invalid packet length: {len(payload)} (expected 13)")
                         return
-                    x, y, direction = struct.unpack("!HHB", payload)
+                    x, y, direction, btype = struct.unpack("!IIBf", payload)
                     global bullet_id_counter
                     bullet_id_counter += 1
-                    btype = 1 if p.equipped == 3 else 0
-                    lifetime = BULLET_LIFETIME_TICKS // 2 if btype == 1 else BULLET_LIFETIME_TICKS
-                    server_bullets[bullet_id_counter] = (p.id, x, y, direction, lifetime, btype)
+                    # Use btype from client instead of deriving from equipped
+                    lifetime = BULLET_LIFETIME_TICKS // 2 if int(btype) == 1 else BULLET_LIFETIME_TICKS
+                    server_bullets[bullet_id_counter] = (p.id, x, y, direction, lifetime, int(btype))
+                    print(f"[BULLET] Player {p.id} shot bullet at ({x},{y}) dir={direction} type={int(btype)}")
 
                 elif data.startswith(b"sword "):
                     p = players.get(self)
@@ -568,14 +572,17 @@ class GameServer(QuicConnectionProtocol):
 
         for bid, (shooter_id, x, y, direction, ticks, btype) in list(server_bullets.items()):
             if shooter_id >= 0:
+                # FIXED: Flip Y direction for TMX coordinates
+                # In TMX: Y=0 is top, Y increases downward
+                # direction 1 (up) means Y should decrease, direction 3 (down) means Y should increase
                 if direction == 1:
-                    y += speed
+                    y -= speed  # up = decrease Y in TMX
                 elif direction == 2:
-                    x -= speed
+                    x -= speed  # left
                 elif direction == 3:
-                    y -= speed
+                    y += speed  # down = increase Y in TMX
                 elif direction == 4:
-                    x += speed
+                    x += speed  # right
             else:
                 angle = math.radians(direction)
                 x += speed * math.cos(angle)
