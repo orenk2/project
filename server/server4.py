@@ -393,7 +393,7 @@ class GameServer(QuicConnectionProtocol):
                     dt = current_time - p.last_move_time
                     p.last_move_time = current_time
 
-                    max_pixels_per_second = 3000 if current_time < p.speed_boost_end else 2000
+                    max_pixels_per_second = 3000 if current_time < p.speed_boost_end else 2200
                     dynamic_limit = (max_pixels_per_second * dt) + 20
 
                     old_x, old_y = p.x, p.y
