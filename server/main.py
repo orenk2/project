@@ -37,7 +37,7 @@ sword_hits_processed = set()
 dropped_items = {}
 dropped_item_counter = 0
 LOOT_TABLE = [1, 2, 3, 4]  # item type ids that can drop from monsters
-ITEM_DESPAWN_TIME = 30     # seconds before an uncollected item disappears
+ITEM_DESPAWN_TIME = 10     # seconds before an uncollected item disappears
 
 COOLDOWN_TIMES = {
     "speed_boost": 10.0,
@@ -184,7 +184,7 @@ class Player:
         self.hp = 100
         self.direction = 3
         self.equipped = 0
-        self.inventory = [2, 0, 0, 0, 0]
+        self.inventory = [0, 0, 0, 0, 0]
         self.skill_cooldowns = {"speed_boost": 0, "life_boost": 0, "shield": 0}
         self.speed_boost_end = 0
         self.last_move_time = time.time()
@@ -363,7 +363,7 @@ class GameServer(QuicConnectionProtocol):
                     dt = current_time - p.last_move_time
                     p.last_move_time = current_time
 
-                    max_pixels_per_second = 3000 if current_time < p.speed_boost_end else 2000
+                    max_pixels_per_second = 3000 if current_time < p.speed_boost_end else 2200
                     dynamic_limit = (max_pixels_per_second * dt) + 20
 
                     old_x, old_y = p.x, p.y
