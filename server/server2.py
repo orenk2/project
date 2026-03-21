@@ -37,7 +37,7 @@ sword_hits_processed = set()
 dropped_items = {}
 dropped_item_counter = 0
 LOOT_TABLE = [1, 2, 3, 4]  # item type ids that can drop from monsters
-ITEM_DESPAWN_TIME = 30     # seconds before an uncollected item disappears
+ITEM_DESPAWN_TIME = 10     # seconds before an uncollected item disappears
 
 COOLDOWN_TIMES = {
     "speed_boost": 10.0,
@@ -184,7 +184,7 @@ class Player:
         self.hp = 100
         self.direction = 3
         self.equipped = 0
-        self.inventory = [2, 0, 0, 0, 0]
+        self.inventory = [0, 0, 0, 0, 0]
         self.skill_cooldowns = {"speed_boost": 0, "life_boost": 0, "shield": 0}
         self.speed_boost_end = 0
         self.last_move_time = time.time()
