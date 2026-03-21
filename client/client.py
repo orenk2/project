@@ -1449,7 +1449,9 @@ class GameView(arcade.View):
     def _sync_bullets(self, server_bullets):
         current_ids = set(server_bullets.keys())
         for bid in set(self.other_bullet_sprites) - current_ids:
-            self.other_bullet_list.remove(self.other_bullet_sprites.pop(bid))
+            sprite = self.other_bullet_sprites.pop(bid)
+            sprite.remove_from_sprite_lists()
+            del sprite
         for bid, (pid, x, y, direction, btype) in server_bullets.items():
             if pid == player_id:
                 continue
@@ -1852,6 +1854,8 @@ async def main():
             if current_protocol.inbox_chat:
                 game_view.chat_lines.extend(current_protocol.inbox_chat)
                 current_protocol.inbox_chat.clear()
+                if len(game_view.chat_lines) > 100:
+                    game_view.chat_lines = game_view.chat_lines[-100:]
 
             window.switch_to()
             window.clear()
