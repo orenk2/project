@@ -17,11 +17,11 @@ from aioquic.quic.events import ConnectionTerminated
 lb_socket = None
 lb_db_socket = None
 lb_db_lock = threading.Lock()
-SERVER_PORT = 9998
+SERVER_PORT = 9997
 # ──────────────────────────────────────────────────────────────────────────────
 
-# ── Zone configuration ────────────────────────────────────────────────────────
-ZONE_X1, ZONE_X2 = 153600, 307200
+# ── Zone configuration (Top-Left) ──────────────────────────────────────────
+ZONE_X1, ZONE_X2 = 0, 153600
 ZONE_Y1, ZONE_Y2 = 86400, 172800
 # ──────────────────────────────────────────────────────────────────────────────
 
@@ -41,7 +41,7 @@ sword_hits_processed = set()
 
 dropped_items = {}
 dropped_item_counter = 0
-LOOT_TABLE = [1, 2]     # item type ids that can drop from monsters
+LOOT_TABLE = [1, 2]
 
 COOLDOWN_TIMES = {
     "speed_boost": 10.0,
@@ -51,23 +51,47 @@ COOLDOWN_TIMES = {
 
 MONSTER_BASE_HP = {"close": 15, "far": 10}
 
+# ── MONSTERS (LOCAL SPAWNING - IDs -51 to -76) ────────────────────────────────
 monsters = {
-    -1: (1850, 2100, 5, 200, "close", 0, 15),
-    -2: (1550, 2000, 5, 130, "far", 0, 10),
+    -51: (76800, 129600, 5, 27, "close", 0, 15),
 }
+for i in range(-52, -76, -1):
+    mx = random.randint(70000, 83600)
+    my = random.randint(122600, 136600)
+    mdir = 5
+    la = 0
+    if i % 2 != 0:
+        mtype = "close"
+        speed = random.randint(200, 220)
+        hp = 15
+    else:
+        mtype = "far"
+        speed = random.randint(180, 200)
+        hp = 10
+    monsters[i] = (mx, my, mdir, speed, mtype, la, hp)
 
+print(f"[MONSTERS] Spawned {len(monsters)} monsters locally for zone")
+
+# ── Monster Respawn System ────────────────────────────────────────────────────
 monster_respawn_queue = []
+MONSTER_RESPAWN_DELAY = 5.0
 
 MONSTER_SPAWN_POSITIONS = {
-    -1: (1850, 2100, 225, "close"),
-    -2: (1550, 2000, 130, "far"),
+    -51: (76800, 129600, 27, "close"),
 }
+for i in range(-52, -76, -1):
+    spawn_x = random.randint(70000, 83600)
+    spawn_y = random.randint(36200, 50200)
+    if i % 2 != 0:
+        MONSTER_SPAWN_POSITIONS[i] = (spawn_x, spawn_y, random.randint(200, 220), "close")
+    else:
+        MONSTER_SPAWN_POSITIONS[i] = (spawn_x, spawn_y, random.randint(180, 200), "far")
+# ──────────────────────────────────────────────────────────────────────────────
 
 BULLET_DAMAGE = 5
 SWORD_DAMAGE = 6
 SWORD_HIT_W = 120
 SWORD_HIT_H = 90
-MONSTER_RESPAWN_DELAY = 5.0
 
 
 def db_query(cmd: str) -> str:
@@ -77,7 +101,7 @@ def db_query(cmd: str) -> str:
             lb_db_socket.send(f"DB:{cmd}\n".encode())
             buf = ""
             while "\n" not in buf:
-                chunk = lb_db_socket.recv(1024).decode()
+                chunk = lb_db_socket.recv(4096).decode()
                 if not chunk:
                     raise ConnectionError("DB socket closed")
                 buf += chunk
@@ -139,13 +163,13 @@ def remote_load_hp(player_id):
 def get_sword_hit_box(sx, sy, direction):
     hw = SWORD_HIT_W // 2
     hh = SWORD_HIT_H // 2
-    if direction == 1:   # up
+    if direction == 1:
         return sx - hh, sx + hh, sy, sy + SWORD_HIT_W
-    elif direction == 3: # down
+    elif direction == 3:
         return sx - hh, sx + hh, sy - SWORD_HIT_W, sy
-    elif direction == 2: # left
+    elif direction == 2:
         return sx - SWORD_HIT_W, sx, sy - hh, sy + hh
-    elif direction == 4: # right
+    elif direction == 4:
         return sx, sx + SWORD_HIT_W, sy - hh, sy + hh
     return sx - hw, sx + hw, sy - hh, sy + hh
 
@@ -303,6 +327,7 @@ class GameServer(QuicConnectionProtocol):
                         p.hp = int(hp)
                         p.x = x
                         p.y = y
+                        # p.inventory = inventory
                         p.username = username
                         print(f"[LOGIN] Player {new_id} ({username}) logged in")
                         inv_str = "|".join(str(i) for i in p.inventory)
@@ -507,7 +532,7 @@ class GameServer(QuicConnectionProtocol):
             conn.send_death()
             print(f"[DEATH] Player {p.id} died")
             p._saved_id = p.id
-            p.id = None  # remove from game until respawn
+            p.id = None
 
     @staticmethod
     def damage_monster(mid, amount):

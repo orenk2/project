@@ -20,9 +20,9 @@ lb_db_lock = threading.Lock()
 SERVER_PORT = 9999
 # ──────────────────────────────────────────────────────────────────────────────
 
-# ── Zone configuration ────────────────────────────────────────────────────────
-ZONE_X1, ZONE_X2 = 153600, 307200
-ZONE_Y1, ZONE_Y2 = 86400, 172800
+# ── Zone configuration (Bottom-Left) ──────────────────────────────────────────
+ZONE_X1, ZONE_X2 = 0, 153600
+ZONE_Y1, ZONE_Y2 = 0, 86400
 # ──────────────────────────────────────────────────────────────────────────────
 
 # ── FPS / timing constants ────────────────────────────────────────────────────
@@ -41,6 +41,7 @@ sword_hits_processed = set()
 
 dropped_items = {}
 dropped_item_counter = 0
+LOOT_TABLE = [1, 2]
 
 COOLDOWN_TIMES = {
     "speed_boost": 10.0,
@@ -50,26 +51,41 @@ COOLDOWN_TIMES = {
 
 MONSTER_BASE_HP = {"close": 15, "far": 10}
 
-# ── MONSTERS (LOCAL SPAWNING - Your exact pattern) ───────────────────────────
+# ── MONSTERS (LOCAL SPAWNING - IDs -1 to -25) ────────────────────────────────
 monsters = {
-    -76: (230400, 129600, 5, 27, "close", 0, 15),  # mid: (x, y, dir, speed, type, last_attack, hp)
+    -1: (76800, 43200, 5, 27, "close", 0, 15),
 }
-for i in range(-77, -101, -1):
-    mx = random.randint(223400, 237400)
-    my = random.randint(122600, 136600)
+for i in range(-2, -26, -1):
+    mx = random.randint(70000, 83600)
+    my = random.randint(36200, 50200)
     mdir = 5
     la = 0
-    if i % 2 != 0:  # close monster
+    if i % 2 != 0:
         mtype = "close"
         speed = random.randint(200, 220)
         hp = 15
-    else:  # far monster
+    else:
         mtype = "far"
         speed = random.randint(180, 200)
         hp = 10
     monsters[i] = (mx, my, mdir, speed, mtype, la, hp)
 
 print(f"[MONSTERS] Spawned {len(monsters)} monsters locally for zone")
+
+# ── Monster Respawn System ────────────────────────────────────────────────────
+monster_respawn_queue = []
+MONSTER_RESPAWN_DELAY = 5.0
+
+MONSTER_SPAWN_POSITIONS = {
+    -1: (76800, 43200, 27, "close"),
+}
+for i in range(-2, -26, -1):
+    spawn_x = random.randint(70000, 83600)
+    spawn_y = random.randint(36200, 50200)
+    if i % 2 != 0:
+        MONSTER_SPAWN_POSITIONS[i] = (spawn_x, spawn_y, random.randint(200, 220), "close")
+    else:
+        MONSTER_SPAWN_POSITIONS[i] = (spawn_x, spawn_y, random.randint(180, 200), "far")
 # ──────────────────────────────────────────────────────────────────────────────
 
 BULLET_DAMAGE = 5
@@ -147,13 +163,13 @@ def remote_load_hp(player_id):
 def get_sword_hit_box(sx, sy, direction):
     hw = SWORD_HIT_W // 2
     hh = SWORD_HIT_H // 2
-    if direction == 1:   # up
+    if direction == 1:
         return sx - hh, sx + hh, sy, sy + SWORD_HIT_W
-    elif direction == 3: # down
+    elif direction == 3:
         return sx - hh, sx + hh, sy - SWORD_HIT_W, sy
-    elif direction == 2: # left
+    elif direction == 2:
         return sx - SWORD_HIT_W, sx, sy - hh, sy + hh
-    elif direction == 4: # right
+    elif direction == 4:
         return sx, sx + SWORD_HIT_W, sy - hh, sy + hh
     return sx - hw, sx + hw, sy - hh, sy + hh
 
@@ -196,7 +212,7 @@ class Player:
         self.hp = 100
         self.direction = 3
         self.equipped = 0
-        self.inventory = [0] * 5
+        self.inventory = [2, 0, 0, 0, 0]
         self.skill_cooldowns = {"speed_boost": 0, "life_boost": 0, "shield": 0}
         self.speed_boost_end = 0
         self.last_move_time = time.time()
@@ -311,7 +327,7 @@ class GameServer(QuicConnectionProtocol):
                         p.hp = int(hp)
                         p.x = x
                         p.y = y
-                        p.inventory = inventory
+                        # p.inventory = inventory
                         p.username = username
                         print(f"[LOGIN] Player {new_id} ({username}) logged in")
                         inv_str = "|".join(str(i) for i in p.inventory)
@@ -526,7 +542,18 @@ class GameServer(QuicConnectionProtocol):
         hp = max(0, hp - amount)
         if hp <= 0:
             del monsters[mid]
-            print(f"[KILL] Monster {mid} killed")
+            num_drops = 2
+            for _ in range(num_drops):
+                global dropped_item_counter
+                dropped_item_counter += 1
+                offset_x = random.randint(-40, 40)
+                offset_y = random.randint(-40, 40)
+                dropped_items[dropped_item_counter] = (mx + offset_x, my + offset_y, random.choice(LOOT_TABLE))
+            spawn = MONSTER_SPAWN_POSITIONS.get(mid)
+            if spawn:
+                spawn_x, spawn_y, sp, mt = spawn
+                monster_respawn_queue.append((time.time() + MONSTER_RESPAWN_DELAY, mid, (spawn_x, spawn_y, sp, mt)))
+            print(f"[KILL] Monster {mid} killed, respawning in {MONSTER_RESPAWN_DELAY}s")
         else:
             monsters[mid] = (mx, my, mondir, speed, mtype, last_attack, hp)
 
@@ -609,6 +636,17 @@ class GameServer(QuicConnectionProtocol):
 
         for sid in to_remove:
             del server_sword_swings[sid]
+
+    @staticmethod
+    def tick_monster_respawns():
+        now = time.time()
+        to_respawn = [entry for entry in monster_respawn_queue if now >= entry[0]]
+        for entry in to_respawn:
+            _, mid, (spawn_x, spawn_y, speed, mtype) = entry
+            hp = MONSTER_BASE_HP[mtype]
+            monsters[mid] = (spawn_x, spawn_y, 3, speed, mtype, 0, hp)
+            monster_respawn_queue.remove(entry)
+            print(f"[RESPAWN] Monster {mid} respawned")
 
     @staticmethod
     def handle_monster_attack(mid, mtype, mx, my, angle, mondir):
@@ -712,6 +750,7 @@ async def main():
                 if connected_clients:
                     GameServer.tick_bullets()
                     GameServer.tick_sword_swings()
+                    GameServer.tick_monster_respawns()
                     GameServer.update_monsters_pos(dt)
                     packet = GameServer.build_state_packet()
                     for client in connected_clients:

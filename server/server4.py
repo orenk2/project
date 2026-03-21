@@ -17,7 +17,7 @@ from aioquic.quic.events import ConnectionTerminated
 lb_socket = None
 lb_db_socket = None
 lb_db_lock = threading.Lock()
-SERVER_PORT = 9997
+SERVER_PORT = 9996
 # ──────────────────────────────────────────────────────────────────────────────
 
 # ── Zone configuration ────────────────────────────────────────────────────────
@@ -51,23 +51,48 @@ COOLDOWN_TIMES = {
 
 MONSTER_BASE_HP = {"close": 15, "far": 10}
 
+# ── MONSTERS (LOCAL SPAWNING - Your exact pattern) ───────────────────────────
 monsters = {
-    -1: (1850, 2100, 5, 200, "close", 0, 15),
-    -2: (1550, 2000, 5, 130, "far", 0, 10),
+    -76: (230400, 129600, 5, 27, "close", 0, 15),  # mid: (x, y, dir, speed, type, last_attack, hp)
 }
+for i in range(-77, -101, -1):
+    mx = random.randint(223400, 237400)
+    my = random.randint(122600, 136600)
+    mdir = 5
+    la = 0
+    if i % 2 != 0:  # close monster
+        mtype = "close"
+        speed = random.randint(200, 220)
+        hp = 15
+    else:  # far monster
+        mtype = "far"
+        speed = random.randint(180, 200)
+        hp = 10
+    monsters[i] = (mx, my, mdir, speed, mtype, la, hp)
 
+print(f"[MONSTERS] Spawned {len(monsters)} monsters locally for zone")
+
+# ── Monster Respawn System ────────────────────────────────────────────────────
 monster_respawn_queue = []
+MONSTER_RESPAWN_DELAY = 5.0
 
 MONSTER_SPAWN_POSITIONS = {
-    -1: (1850, 2100, 225, "close"),
-    -2: (1550, 2000, 130, "far"),
+    -76: (230400, 129600, 27, "close"),
 }
+for i in range(-77, -101, -1):
+    # Store spawn positions for respawning
+    spawn_x = random.randint(223400, 237400)
+    spawn_y = random.randint(122600, 136600)
+    if i % 2 != 0:
+        MONSTER_SPAWN_POSITIONS[i] = (spawn_x, spawn_y, random.randint(200, 220), "close")
+    else:
+        MONSTER_SPAWN_POSITIONS[i] = (spawn_x, spawn_y, random.randint(180, 200), "far")
+# ──────────────────────────────────────────────────────────────────────────────
 
 BULLET_DAMAGE = 5
 SWORD_DAMAGE = 6
 SWORD_HIT_W = 120
 SWORD_HIT_H = 90
-MONSTER_RESPAWN_DELAY = 5.0
 
 
 def db_query(cmd: str) -> str:
@@ -77,7 +102,7 @@ def db_query(cmd: str) -> str:
             lb_db_socket.send(f"DB:{cmd}\n".encode())
             buf = ""
             while "\n" not in buf:
-                chunk = lb_db_socket.recv(1024).decode()
+                chunk = lb_db_socket.recv(4096).decode()
                 if not chunk:
                     raise ConnectionError("DB socket closed")
                 buf += chunk
@@ -188,7 +213,7 @@ class Player:
         self.hp = 100
         self.direction = 3
         self.equipped = 0
-        self.inventory = [2, 0, 0, 0, 0]
+        self.inventory = [2, 0, 0, 0, 0]  # Start with shield
         self.skill_cooldowns = {"speed_boost": 0, "life_boost": 0, "shield": 0}
         self.speed_boost_end = 0
         self.last_move_time = time.time()
@@ -303,6 +328,8 @@ class GameServer(QuicConnectionProtocol):
                         p.hp = int(hp)
                         p.x = x
                         p.y = y
+                        # Keep starting inventory with shield
+                        # p.inventory = inventory
                         p.username = username
                         print(f"[LOGIN] Player {new_id} ({username}) logged in")
                         inv_str = "|".join(str(i) for i in p.inventory)
@@ -507,7 +534,7 @@ class GameServer(QuicConnectionProtocol):
             conn.send_death()
             print(f"[DEATH] Player {p.id} died")
             p._saved_id = p.id
-            p.id = None  # remove from game until respawn
+            p.id = None
 
     @staticmethod
     def damage_monster(mid, amount):
@@ -517,6 +544,7 @@ class GameServer(QuicConnectionProtocol):
         hp = max(0, hp - amount)
         if hp <= 0:
             del monsters[mid]
+            # Drop 2 items
             num_drops = 2
             for _ in range(num_drops):
                 global dropped_item_counter
@@ -524,6 +552,7 @@ class GameServer(QuicConnectionProtocol):
                 offset_x = random.randint(-40, 40)
                 offset_y = random.randint(-40, 40)
                 dropped_items[dropped_item_counter] = (mx + offset_x, my + offset_y, random.choice(LOOT_TABLE))
+            # Queue respawn
             spawn = MONSTER_SPAWN_POSITIONS.get(mid)
             if spawn:
                 spawn_x, spawn_y, sp, mt = spawn
