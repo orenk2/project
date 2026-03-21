@@ -36,7 +36,8 @@ sword_hits_processed = set()
 
 dropped_items = {}
 dropped_item_counter = 0
-LOOT_TABLE = [1, 2]
+LOOT_TABLE = [1, 2, 3, 4]  # item type ids that can drop from monsters
+ITEM_DESPAWN_TIME = 30     # seconds before an uncollected item disappears
 
 COOLDOWN_TIMES = {
     "speed_boost": 10.0,
@@ -48,7 +49,7 @@ MONSTER_BASE_HP = {"close": 15, "far": 10}
 
 monsters = {
     -1: (1850, 2100, 5, 200, "close", 0, 15),
-    -2: (1550, 2000, 5, 120, "far", 0, 10),
+    -2: (1550, 2000, 5, 130, "far", 0, 10),
 }
 
 monster_respawn_queue = []
@@ -362,8 +363,8 @@ class GameServer(QuicConnectionProtocol):
                     dt = current_time - p.last_move_time
                     p.last_move_time = current_time
 
-                    max_pixels_per_second = 1400 if current_time < p.speed_boost_end else 850
-                    dynamic_limit = (max_pixels_per_second * dt) + 20
+                    max_pixels_per_second = 3000 if current_time < p.speed_boost_end else 2000
+                    dynamic_limit = (max_pixels_per_second * dt ) + 20
 
                     old_x, old_y = p.x, p.y
                     deltax = x - old_x
@@ -387,7 +388,9 @@ class GameServer(QuicConnectionProtocol):
                     x, y, direction = struct.unpack("!HHB", payload)
                     global bullet_id_counter
                     bullet_id_counter += 1
-                    server_bullets[bullet_id_counter] = (p.id, x, y, direction, BULLET_LIFETIME_TICKS)
+                    btype = 1 if p.equipped == 3 else 0
+                    lifetime = BULLET_LIFETIME_TICKS // 2 if btype == 1 else BULLET_LIFETIME_TICKS
+                    server_bullets[bullet_id_counter] = (p.id, x, y, direction, lifetime, btype)
 
                 elif data.startswith(b"sword "):
                     p = players.get(self)
@@ -433,7 +436,7 @@ class GameServer(QuicConnectionProtocol):
                         p.inventory[slot] = 0
                         global dropped_item_counter
                         dropped_item_counter += 1
-                        dropped_items[dropped_item_counter] = (p.x, p.y, itype)
+                        dropped_items[dropped_item_counter] = (p.x, p.y, itype, time.time())
                         threading.Thread(target=remote_save_inventory, args=(p.id, p.inventory), daemon=True).start()
 
                 elif data.startswith(b"pickup "):
@@ -445,7 +448,7 @@ class GameServer(QuicConnectionProtocol):
                     if not p or p.id is None:
                         return
                     if item_id in dropped_items:
-                        ix, iy, itype = dropped_items[item_id]
+                        ix, iy, itype, _ = dropped_items[item_id]
                         dist = math.hypot(p.x - ix, p.y - iy)
                         if dist <= 100:
                             slot = p.add_item(itype)
@@ -519,7 +522,7 @@ class GameServer(QuicConnectionProtocol):
                 dropped_item_counter += 1
                 offset_x = random.randint(-40, 40)
                 offset_y = random.randint(-40, 40)
-                dropped_items[dropped_item_counter] = (mx + offset_x, my + offset_y, random.choice(LOOT_TABLE))
+                dropped_items[dropped_item_counter] = (mx + offset_x, my + offset_y, random.choice(LOOT_TABLE), time.time())
             spawn = MONSTER_SPAWN_POSITIONS.get(mid)
             if spawn:
                 spawn_x, spawn_y, sp, mt = spawn
@@ -534,7 +537,7 @@ class GameServer(QuicConnectionProtocol):
         speed = BULLET_SPEED_PPS / fps_max
         all_players = [(conn, p) for conn, p in [(c, players.get(c)) for c in list(connected_clients)] if p and p.id is not None]
 
-        for bid, (shooter_id, x, y, direction, ticks) in list(server_bullets.items()):
+        for bid, (shooter_id, x, y, direction, ticks, btype) in list(server_bullets.items()):
             if shooter_id >= 0:
                 if direction == 1:
                     y += speed
@@ -551,16 +554,17 @@ class GameServer(QuicConnectionProtocol):
 
             hit = False
 
+            damage = BULLET_DAMAGE // 2 if btype == 1 else BULLET_DAMAGE
             if shooter_id >= 0:
                 for mid, (mx, my2, mondir, spd, mtype, last_attack, mhp) in list(monsters.items()):
                     if math.hypot(x - mx, y - my2) < 40:
-                        GameServer.damage_monster(mid, BULLET_DAMAGE)
+                        GameServer.damage_monster(mid, damage)
                         hit = True
                         break
             else:
                 for conn, p in all_players:
                     if math.hypot(x - p.x, y - p.y) < 40:
-                        GameServer.damage_player(conn, p, BULLET_DAMAGE)
+                        GameServer.damage_player(conn, p, damage)
                         hit = True
                         break
 
@@ -568,7 +572,7 @@ class GameServer(QuicConnectionProtocol):
             if new_ticks <= 0 or hit:
                 to_remove.append(bid)
             else:
-                server_bullets[bid] = (shooter_id, x, y, direction, new_ticks)
+                server_bullets[bid] = (shooter_id, x, y, direction, new_ticks, btype)
 
         for bid in to_remove:
             del server_bullets[bid]
@@ -609,6 +613,14 @@ class GameServer(QuicConnectionProtocol):
             del server_sword_swings[sid]
 
     @staticmethod
+    def tick_dropped_items():
+        now = time.time()
+        expired = [iid for iid, (_, _, _, drop_time) in dropped_items.items()
+                   if now - drop_time > ITEM_DESPAWN_TIME]
+        for iid in expired:
+            del dropped_items[iid]
+
+    @staticmethod
     def tick_monster_respawns():
         now = time.time()
         to_respawn = [entry for entry in monster_respawn_queue if now >= entry[0]]
@@ -624,7 +636,7 @@ class GameServer(QuicConnectionProtocol):
         if mtype == "far":
             global bullet_id_counter
             bullet_id_counter += 1
-            server_bullets[bullet_id_counter] = (mid, mx, my, angle, BULLET_LIFETIME_TICKS)
+            server_bullets[bullet_id_counter] = (mid, mx, my, angle, BULLET_LIFETIME_TICKS, 0)
         else:
             global sword_id_counter
             sword_id_counter += 1
@@ -678,8 +690,8 @@ class GameServer(QuicConnectionProtocol):
 
         bullet_list = list(server_bullets.items())
         bullet_data = struct.pack("!H", len(bullet_list))
-        for bid, (id, x, y, direction, _) in bullet_list:
-            bullet_data += struct.pack("!iiiif", bid, id, round(x), round(y), float(direction))
+        for bid, (id, x, y, direction, _, btype) in bullet_list:
+            bullet_data += struct.pack("!iiiiff", bid, id, round(x), round(y), float(direction), float(btype))
 
         sword_list = list(server_sword_swings.items())
         sword_data = struct.pack("!H", len(sword_list))
@@ -694,7 +706,7 @@ class GameServer(QuicConnectionProtocol):
 
         items_list = list(dropped_items.items())
         items_data = struct.pack("!H", len(items_list))
-        for iid, (x, y, itype) in items_list:
+        for iid, (x, y, itype, _) in items_list:
             items_data += struct.pack("!IiiH", iid, int(x), int(y), itype)
 
         return b"\x01" + player_data + bullet_data + sword_data + monster_data + items_data
@@ -721,6 +733,7 @@ async def main():
                 if connected_clients:
                     GameServer.tick_bullets()
                     GameServer.tick_sword_swings()
+                    GameServer.tick_dropped_items()
                     GameServer.tick_monster_respawns()
                     GameServer.update_monsters_pos(dt)
                     packet = GameServer.build_state_packet()
