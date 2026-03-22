@@ -181,11 +181,11 @@ class Fjksdqzx(QuicConnectionProtocol):
         if isinstance(event, StreamDataReceived):
             data = event.data
 
-            if data == b"kicked_for_cheating":
+            if data == b"clunk":
                 self.kckdzxq = True
                 return
 
-            if data == b"died":
+            if data == b"rott":
                 self.dydzxq = True
                 return
 
@@ -203,7 +203,7 @@ class Fjksdqzx(QuicConnectionProtocol):
 
             msg = raw.split(" ")
 
-            if msg[0] == "hp":
+            if msg[0] == "jbsjvbso":
                 try:
                     nwhpzxq = int(msg[1])
                     self.pndhzxq = nwhpzxq
@@ -211,21 +211,23 @@ class Fjksdqzx(QuicConnectionProtocol):
                     pass
                 return
 
-            if msg[0] == "mirror_to":
+            if msg[0] == "abdaidb":
                 nwptzxq = int(msg[1])
                 asyncio.create_task(self.qwzbvnfk(nwptzxq))
                 return
-            elif msg[0] == "connect_to":
+
+            elif msg[0] == "oafoaa":
                 nwptzxq = int(msg[1])
                 asyncio.create_task(self.pplkzxqwb(nwptzxq))
                 return
-            elif msg[0] == "drop_mirror":
+
+            elif msg[0] == "aoufshj":
                 if self.mrptzxq:
                     self.mrptzxq._quic.close()
                     self.mrptzxq = None
                 return
 
-            if msg[0] == "login":
+            if msg[0] == "lough":
                 try:
                     xkzjqbv.winfo_exists()
                 except Exception:
@@ -254,7 +256,7 @@ class Fjksdqzx(QuicConnectionProtocol):
                     tk.Label(xkzjqbv, text="username or password incorrect", fg="red").grid(row=5, column=2, columnspan=2)
                 return
 
-            elif msg[0] == "signup":
+            elif msg[0] == "pmin":
                 cnfdzxq = msg[1]
                 if cnfdzxq == "True":
                     bvnqzxk(xkzjqbv)
@@ -268,17 +270,18 @@ class Fjksdqzx(QuicConnectionProtocol):
                     zxqwtlg.grid(row=2, column=1)
                 return
 
-            elif msg[0] == "item_picked":
+            elif msg[0] == "lukl":
                 sltzxq = int(msg[1])
                 itpzxq = int(msg[2])
                 zxqwfkj[sltzxq] = itpzxq
                 return
 
-            elif msg[0] == "chat":
+            elif msg[0] == "clus":
                 lnzxqw = "".join(msg[1:])
                 self.inbchzxq.append(lnzxqw)
                 return
-            elif msg[0] == "fps":
+
+            elif msg[0] == "lirt":
                 try:
                     self.srfpszxq = int(msg[1])
                 except (IndexError, ValueError):
@@ -381,7 +384,7 @@ class Fjksdqzx(QuicConnectionProtocol):
             prtzxq.pswdzxq = self.pswdzxq
 
             strmzxq = prtzxq._quic.get_next_available_stream_id()
-            msgzxq = f"login {self.usnmzxq} {self.pswdzxq}".encode()
+            msgzxq = f"lough {self.usnmzxq} {self.pswdzxq}".encode()
             prtzxq._quic.send_stream_data(strmzxq, msgzxq, end_stream=False)
             prtzxq.transmit()
 
@@ -418,28 +421,28 @@ class Fjksdqzx(QuicConnectionProtocol):
         xzxq = max(0, min(int(xzxq), WWZXQ))
         srvyzxq = max(0, min(int(ZNHTZXQ - yzxq), WHZXQ))
         pkdzxq = struct.pack("!IIBB", xzxq, srvyzxq, dirzxq, eqintzxq)
-        self._quic.send_stream_data(strmzxq, b"move " + pkdzxq, end_stream=True)
+        self._quic.send_stream_data(strmzxq, b"nmik " + pkdzxq, end_stream=True)
         self.transmit()
 
     def bvnmqzxfk(self, usnmzxq, pswdzxq):
         self.usnmzxq = usnmzxq
         self.pswdzxq = pswdzxq
         strmzxq = self._quic.get_next_available_stream_id()
-        self._quic.send_stream_data(strmzxq, b"login " + usnmzxq.encode() + b" " + pswdzxq.encode(),
+        self._quic.send_stream_data(strmzxq, b"lough " + usnmzxq.encode() + b" " + pswdzxq.encode(),
                                     end_stream=True)
         self.transmit()
 
     def zxqwbvnfk(self, usnmzxq, pswdzxq, cnfpzxq):
         strmzxq = self._quic.get_next_available_stream_id()
         self._quic.send_stream_data(strmzxq,
-                                    b"signup " + usnmzxq.encode() + b" " + pswdzxq.encode() + b" " + cnfpzxq.encode(),
+                                    b"pmin " + usnmzxq.encode() + b" " + pswdzxq.encode() + b" " + cnfpzxq.encode(),
                                     end_stream=True)
         self.transmit()
 
     def pplkqzxwb(self, chtzxq):
         strmzxq = self._quic.get_next_available_stream_id()
         enczxq = chtzxq.encode("utf-8")
-        pktzxq = struct.pack("!4sH", b"chat", len(enczxq)) + enczxq
+        pktzxq = struct.pack("!4sH", b"clis", len(enczxq)) + enczxq
         self._quic.send_stream_data(strmzxq, pktzxq, end_stream=True)
         self.transmit()
 
@@ -449,30 +452,30 @@ class Fjksdqzx(QuicConnectionProtocol):
         ZNHTZXQ = 1350 * 64
         srvyzxq = ZNHTZXQ - int(yzxq)
         pkdzxq = struct.pack("!IIBf", int(xzxq), srvyzxq, dirzxq, float(btzxq))
-        self._quic.send_stream_data(strmzxq, b"bullet " + pkdzxq, end_stream=True)
+        self._quic.send_stream_data(strmzxq, b"plickk " + pkdzxq, end_stream=True)
         self.transmit()
 
     def zxbvnmqfk(self, drzxq):
         strmzxq = self._quic.get_next_available_stream_id()
         dirzxq = {"up": 1, "left": 2, "down": 3, "right": 4}.get(drzxq, 4)
         pkdzxq = struct.pack("!B", dirzxq)
-        self._quic.send_stream_data(strmzxq, b"sword " + pkdzxq, end_stream=True)
+        self._quic.send_stream_data(strmzxq, b"slyyy " + pkdzxq, end_stream=True)
         self.transmit()
 
     def qwzxpplk(self, sklzxq):
         strmzxq = self._quic.get_next_available_stream_id()
-        self._quic.send_stream_data(strmzxq, b"skill " + sklzxq.encode(), end_stream=True)
+        self._quic.send_stream_data(strmzxq, b"lolol " + sklzxq.encode(), end_stream=True)
         self.transmit()
 
     def bvnmfjkqz(self, actzxq, sl1zxq, sl2zxq=0):
         strmzxq = self._quic.get_next_available_stream_id()
-        msgzxq = b"inv " + struct.pack("!BBH", actzxq, sl1zxq, sl2zxq)
+        msgzxq = b"vlyp " + struct.pack("!BBH", actzxq, sl1zxq, sl2zxq)
         self._quic.send_stream_data(strmzxq, msgzxq, end_stream=True)
         self.transmit()
 
     def zxqwpplkf(self):
         strmzxq = self._quic.get_next_available_stream_id()
-        self._quic.send_stream_data(strmzxq, b"respawn", end_stream=True)
+        self._quic.send_stream_data(strmzxq, b"qwas", end_stream=True)
         self.transmit()
 
     def fjkbvnmqz(self):
@@ -493,13 +496,13 @@ class Fjksdqzx(QuicConnectionProtocol):
     def fjkqzxdrp(self, sltzxq):
         strmzxq = self._quic.get_next_available_stream_id()
         pkdzxq = struct.pack("!B", sltzxq)
-        self._quic.send_stream_data(strmzxq, b"drop " + pkdzxq, end_stream=True)
+        self._quic.send_stream_data(strmzxq, b"dlip " + pkdzxq, end_stream=True)
         self.transmit()
 
     def qwzxbvpkp(self, itmzxq):
         strmzxq = self._quic.get_next_available_stream_id()
         pkdzxq = struct.pack("!I", itmzxq)
-        self._quic.send_stream_data(strmzxq, b"pickup " + pkdzxq, end_stream=True)
+        self._quic.send_stream_data(strmzxq, b"rtye " + pkdzxq, end_stream=True)
         self.transmit()
 
 
