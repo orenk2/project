@@ -479,7 +479,7 @@ class GameServer(QuicConnectionProtocol):
                         p.inventory[slot] = 0
                         global dropped_item_counter
                         dropped_item_counter += 1
-                        dropped_items[dropped_item_counter] = (p.x, p.y, itype)
+                        dropped_items[dropped_item_counter] = (p.x, p.y, itype, time.time())
                         threading.Thread(target=remote_save_inventory, args=(p.id, p.inventory), daemon=True).start()
 
                 elif data.startswith(b"pickup "):
@@ -564,15 +564,12 @@ class GameServer(QuicConnectionProtocol):
         hp = max(0, hp - amount)
         if hp <= 0:
             del monsters[mid]
-            for _ in range(2):
+            for _ in range(4):
                 global dropped_item_counter
                 dropped_item_counter += 1
                 offset_x = random.randint(-40, 40)
                 offset_y = random.randint(-40, 40)
                 dropped_items[dropped_item_counter] = (mx + offset_x, my + offset_y, random.choice(LOOT_TABLE), time.time())
-                offset_x = random.randint(-40, 40)
-                offset_y = random.randint(-40, 40)
-                dropped_items[dropped_item_counter] = (mx + offset_x, my + offset_y, random.choice(LOOT_TABLE))
             spawn = MONSTER_SPAWN_POSITIONS.get(mid)
             if spawn:
                 spawn_x, spawn_y, sp, mt = spawn
