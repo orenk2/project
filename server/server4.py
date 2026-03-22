@@ -21,7 +21,7 @@ ZONE_Y1, ZONE_Y2 = 86400, 172800
 lb_socket = None
 lb_db_socket = None
 lb_db_lock = threading.Lock()
-SERVER_PORT = 10002
+SERVER_PORT = 9996
 # ──────────────────────────────────────────────────────────────────────────────
 
 # ── FPS / timing constants ────────────────────────────────────────────────────
