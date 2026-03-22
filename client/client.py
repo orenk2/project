@@ -1537,7 +1537,7 @@ class Zxqwbvnm(arcade.View):
                 txpzxq = "graphics/gun/shmulikBULLET.png" if btzxq == 1 else "graphics/gun/bullet.png"
                 sczxq = 0.15 if btzxq == 1 else 0.3
                 spzxq = arcade.Sprite(txpzxq, scale=sczxq)
-                spzxq.angle = {1: 90, 2: 180, 3: -90}.get(dirzxq, 0)
+                spzxq.angle = {1: -90, 2: 180, 3: 90}.get(dirzxq, 0)
                 self.oblspzxq[bidzxq] = spzxq
                 self.obllzxq.append(spzxq)
             self.oblspzxq[bidzxq].position = (xzxq, yzxq)
