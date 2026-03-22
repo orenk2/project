@@ -1201,6 +1201,13 @@ class Zxqwbvnm(arcade.View):
                 self.gyzxq = 2100
                 self.gsprzxq.position = (self.gxzxq, self.gyzxq)
                 self.prtzxq.zxqwpplkf()
+                self.ldchzxq.clear()
+                self.chkspzxq.clear()
+                self.splgrzxq.clear()
+                self.splobzxq.clear()
+                self._lstchxzxq = self.gxzxq
+                self._lstchyzxq = self.gyzxq
+                self._load_visible_chunks(max_per_call=999)
                 return
 
         if self.dydzxq:

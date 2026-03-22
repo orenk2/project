@@ -246,14 +246,12 @@ class GameServer(QuicConnectionProtocol):
         connected_clients.add(self)
         players.add(self)
         self._broadcast_stream_id = self._quic.get_next_available_stream_id()
-        print(f"[CONNECT] Client connected. Total: {len(connected_clients)}")
 
     def kick_player(self, pid):
         kick_msg = b"clunk"
         stream_id = self._quic.get_next_available_stream_id()
         self._quic.send_stream_data(stream_id, kick_msg, end_stream=True)
         self.transmit()
-        print(f"[KICK] Sent kick message to player {pid}. Closing connection...")
         self.close()
         connected_clients.discard(self)
         players.remove(self)
@@ -284,7 +282,6 @@ class GameServer(QuicConnectionProtocol):
                         del server_sword_swings[sid]
                 connected_clients.discard(self)
                 players.remove(self)
-                print(f"[DISCONNECT] Client disconnected. Total: {len(connected_clients)}")
                 return
 
             if isinstance(event, StreamDataReceived):
@@ -304,7 +301,6 @@ class GameServer(QuicConnectionProtocol):
                     sender = (p.username if p and p.username else
                               (f"Player{p.id}" if p and p.id is not None else "Unknown"))
                     full_msg = f"{sender}: {message}"
-                    print(full_msg)
                     self.broadcast_chat(full_msg)
                     return
 
@@ -337,7 +333,6 @@ class GameServer(QuicConnectionProtocol):
                         if new_id in skill_cooldown_store:
                             p.skill_cooldowns = skill_cooldown_store[new_id]
                         skill_cooldown_store[new_id] = p.skill_cooldowns
-                        print(f"[LOGIN] Player {new_id} ({username}) logged in")
                         inv_str = "|".join(str(i) for i in p.inventory)
                         msg = f"lough {got_in} {new_id} {p.hp} {p.x} {p.y} {inv_str}".encode()
                     self._quic.send_stream_data(event.stream_id, msg, end_stream=False)
@@ -359,7 +354,6 @@ class GameServer(QuicConnectionProtocol):
                     self.transmit()
                     if confirmed:
                         player_new_id = remote_add_player(username, password)
-                        print(f"[SIGNUP] New player: {player_new_id}")
 
                 elif data.startswith(b"lolol "):
                     skill_name = data[6:].decode()
@@ -408,7 +402,6 @@ class GameServer(QuicConnectionProtocol):
                     distance = math.sqrt(deltax ** 2 + deltay ** 2)
 
                     if distance > dynamic_limit:
-                        print(f"[ANTICHEAT] Kicking Player {p.id}: {distance:.2f}px in {dt:.4f}s (Limit: {dynamic_limit:.2f})")
                         self.kick_player(p.id)
                         return
 
@@ -461,7 +454,6 @@ class GameServer(QuicConnectionProtocol):
                     stream_id = self._quic.get_next_available_stream_id()
                     self._quic.send_stream_data(stream_id, msg, end_stream=False)
                     self.transmit()
-                    print(f"[RESPAWN] Player {p.id} respawned")
 
                 elif data.startswith(b"vlyp "):
                     self.handle_inventory_message(data[4:])
@@ -537,7 +529,6 @@ class GameServer(QuicConnectionProtocol):
 
     @staticmethod
     def send_fps(fps):
-        print("[INFO] Sending FPS")
         data = f"lirt {fps}".encode()
         for client in connected_clients:
             client._quic.send_stream_data(client._broadcast_stream_id, data, end_stream=False)
@@ -552,7 +543,6 @@ class GameServer(QuicConnectionProtocol):
         conn.send_hp_update(p.hp)
         if p.hp <= 0:
             conn.send_death()
-            print(f"[DEATH] Player {p.id} died")
             p._saved_id = p.id
             p.id = None  # remove from game until respawn
 
@@ -574,7 +564,6 @@ class GameServer(QuicConnectionProtocol):
             if spawn:
                 spawn_x, spawn_y, sp, mt = spawn
                 monster_respawn_queue.append((time.time() + MONSTER_RESPAWN_DELAY, mid, (spawn_x, spawn_y, sp, mt)))
-            print(f"[KILL] Monster {mid} killed, respawning in {MONSTER_RESPAWN_DELAY}s")
         else:
             monsters[mid] = (mx, my, mondir, speed, mtype, last_attack, hp)
 
@@ -668,7 +657,6 @@ class GameServer(QuicConnectionProtocol):
             hp = MONSTER_BASE_HP[mtype]
             monsters[mid] = (spawn_x, spawn_y, 3, speed, mtype, 0, hp)
             monster_respawn_queue.remove(entry)
-            print(f"[RESPAWN] Monster {mid} respawned")
 
     @staticmethod
     def tick_dropped_items():
@@ -800,13 +788,11 @@ async def main():
 
                 tick_count += 1
                 if tick_count % (fps_max * 3) == 0:
-                    print(f"[SERVER] FPS: {avg_fps:.1f} (target: {fps_max})")
                     GameServer.send_fps(int(avg_fps))
 
             except Exception:
                 traceback.print_exc()
 
-    print(f"[SERVER] Started on port {SERVER_PORT}")
 
     config = QuicConfiguration(is_client=False)
     config.load_cert_chain(certfile="cert.pem", keyfile="key.pem")
@@ -823,17 +809,14 @@ def connect_to_load_balancer(my_port):
     while True:
         try:
             ctrl = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            print("[SERVER] Connecting to load balancer...")
             ctrl.connect((LB_HOST, 9001))
             lb_socket = ctrl
-            print("[LB] Control channel connected")
             ctrl.send((f"REGISTER:{my_port}\n").encode())
 
             db_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             db_sock.connect((LB_HOST, 9001))
             lb_db_socket = db_sock
             db_sock.send((f"REGISTER_DB:{my_port}\n").encode())
-            print("[LB] DB channel connected")
 
             buffer = ""
             while True:
@@ -848,14 +831,12 @@ def connect_to_load_balancer(my_port):
                     if msg.startswith("AUTHORITY"):
                         parts = msg.split(":")
                         pid, new_port = int(parts[1]), int(parts[2])
-                        print(f"[LB] Received AUTHORITY: redirect player {pid} to port {new_port}")
                         for proto in list(connected_clients):
                             p = players.get(proto)
                             if p and p.id == pid:
                                 stream_id = proto._quic.get_next_available_stream_id()
                                 proto._quic.send_stream_data(stream_id, f"oafoaa {new_port}".encode(), end_stream=True)
                                 proto.transmit()
-                                print(f"[LB] Sent connect_to {new_port} to player {pid}")
 
                     elif msg.startswith("MIRROR"):
                         parts = msg.split(":")
@@ -870,11 +851,9 @@ def connect_to_load_balancer(my_port):
                     elif msg.startswith("DROP"):
                         parts = msg.split(":")
                         pid = int(parts[1])
-                        print(f"[LB] Received DROP for player {pid}")
                         for proto in list(connected_clients):
                             p = players.get(proto)
                             if p and p.id == pid:
-                                print(f"[DROP] Closing connection for player {pid}")
                                 proto._quic.close()
                                 break
 
